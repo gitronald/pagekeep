@@ -1,8 +1,8 @@
 ---
 id: 0
 slug: core-fetch-and-store
-status: draft
-branch:
+status: active
+branch: feature/000-core-fetch-and-store
 created: 2026-11-23T18:07:02-08:00
 concluded:
 pr:
@@ -247,3 +247,11 @@ pinned hash, renames into place, and cleans up on any failure.
 - Site discovery (robots and sitemap walks).
 - The batch loop itself: each caller keeps its own loop and order.
 - Several workers sharing one pace.
+
+## Log
+
+- **2026-12-11T15:45:43-08:00** — Activated.
+  - Branch: `feature/000-core-fetch-and-store`
+  - Base: `dev` at `dee6a6a`
+  - Worktree: `.worktrees/000-core-fetch-and-store`
+  - PR: pending
