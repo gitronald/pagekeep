@@ -259,3 +259,4 @@ pinned hash, renames into place, and cleans up on any failure.
 - **2026-12-11T15:51:03-08:00** — Removed the typer dependency, the CLI stub, and its tests.
 - **2026-12-11T15:51:27-08:00** — Added pagekeep.retry (policy, backoff, Retry-After) with tests.
 - **2026-12-11T15:52:03-08:00** — Added pagekeep.events and a private JSONL helper with tests.
+- **2026-12-11T15:52:08-08:00** — Added pagekeep.pace (global and per-host gaps, seeded from the event log) with tests.
