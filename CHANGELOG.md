@@ -9,15 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `pagekeep --version` and `pagekeep -V` print `pagekeep <version>` on one plain line and exit.
-
 ### Changed
-
-- The sample command is run as `pagekeep hello`, since the CLI now has a root callback.
 
 ### Deprecated
 
 ### Removed
+
+- The scaffold's `typer` dependency, the `pagekeep` command, and its `hello` and `--version` stubs. The package has no runtime dependencies.
 
 ### Fixed
 

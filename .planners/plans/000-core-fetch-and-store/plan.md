@@ -256,3 +256,4 @@ pinned hash, renames into place, and cleans up on any failure.
   - Worktree: `.worktrees/000-core-fetch-and-store`
   - PR: pending
 - **2026-12-11T15:50:51-08:00** — Added pagekeep.client with tests.
+- **2026-12-11T15:51:03-08:00** — Removed the typer dependency, the CLI stub, and its tests.
