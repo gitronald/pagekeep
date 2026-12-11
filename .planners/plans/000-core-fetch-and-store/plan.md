@@ -263,3 +263,4 @@ pinned hash, renames into place, and cleans up on any failure.
 - **2026-12-11T15:56:51-08:00** — Added pagekeep.transport (address guard, urllib transport) and pagekeep.fetch (guards, caps, expect, retries, pacer and event use, robots opt-in) with tests, including a local-server test.
 - **2026-12-11T15:57:44-08:00** — Added pagekeep.store (FileBodies, JsonlBodies, Index, redaction hook) with tests.
 - **2026-12-11T15:58:36-08:00** — Added pagekeep.stop and pagekeep.download with tests.
+- **2026-12-11T15:59:41-08:00** — Added README usage, changelog entries, and package exports.
