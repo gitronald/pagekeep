@@ -260,3 +260,4 @@ pinned hash, renames into place, and cleans up on any failure.
 - **2026-12-11T15:51:27-08:00** — Added pagekeep.retry (policy, backoff, Retry-After) with tests.
 - **2026-12-11T15:52:03-08:00** — Added pagekeep.events and a private JSONL helper with tests.
 - **2026-12-11T15:52:08-08:00** — Added pagekeep.pace (global and per-host gaps, seeded from the event log) with tests.
+- **2026-12-11T15:56:51-08:00** — Added pagekeep.transport (address guard, urllib transport) and pagekeep.fetch (guards, caps, expect, retries, pacer and event use, robots opt-in) with tests, including a local-server test.
