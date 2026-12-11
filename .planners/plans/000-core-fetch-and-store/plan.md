@@ -264,3 +264,4 @@ pinned hash, renames into place, and cleans up on any failure.
 - **2026-12-11T15:57:44-08:00** — Added pagekeep.store (FileBodies, JsonlBodies, Index, redaction hook) with tests.
 - **2026-12-11T15:58:36-08:00** — Added pagekeep.stop and pagekeep.download with tests.
 - **2026-12-11T15:59:41-08:00** — Added README usage, changelog entries, and package exports.
+- **2026-12-11T15:59:59-08:00** — Final checks at 7c3d51b: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 (199 passed, 98.5 percent coverage).
