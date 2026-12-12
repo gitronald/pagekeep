@@ -266,3 +266,9 @@ pinned hash, renames into place, and cleans up on any failure.
 - **2026-12-11T15:59:41-08:00** — Added README usage, changelog entries, and package exports.
 - **2026-12-11T15:59:59-08:00** — Final checks at 7c3d51b: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 (199 passed, 98.5 percent coverage).
 - **2026-12-11T16:01:19-08:00** — PR opened: https://github.com/gitronald/pagekeep/pull/4
+- **2026-12-11T16:01:38-08:00** — The core is built and the draft PR is open. A second session re-ran the four checks on the branch (ruff check, ruff format, pyrefly, and pytest: 199 passed, 98.5 percent coverage, on Python 3.14 only) and read the transport. Not done: the first prerelease of step 7, and a run on Python 3.11 to 3.13. Held for the owner before the plan is marked implemented:
+    - 1. `fetch` and `download` are not exported from the package's top level, since each shares its module's name. Keep `from pagekeep.fetch import fetch`, or rename the modules so the top level can export the functions?
+    - 2. `moved` compares exact hostnames, so `www.example.org` against `example.org` counts as moved. Keep that, or compare the registrable domain?
+    - 3. With `robots=True`, a `robots.txt` that fails with a server error or a timeout allows everything. Keep that, or disallow?
+    - 4. The address guard resolves a host and the standard library resolves it again to connect, so a DNS answer that changes between the two is not caught. Close it by connecting to the checked address, or record it as a known limit?
+    - 5. The retry backoff and the Retry-After parsing were written from this plan's description alone. Compare them against the existing implementation the plan names before a consumer swaps one for the other?
