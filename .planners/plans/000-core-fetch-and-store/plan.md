@@ -5,7 +5,7 @@ status: active
 branch: feature/000-core-fetch-and-store
 created: 2026-11-23T18:07:02-08:00
 concluded:
-pr:
+pr: https://github.com/gitronald/pagekeep/pull/4
 ---
 
 # Build the fetch, pace, and store core
@@ -255,3 +255,20 @@ pinned hash, renames into place, and cleans up on any failure.
   - Base: `dev` at `dee6a6a`
   - Worktree: `.worktrees/000-core-fetch-and-store`
   - PR: pending
+- **2026-12-11T15:50:51-08:00** — Added pagekeep.client with tests.
+- **2026-12-11T15:51:03-08:00** — Removed the typer dependency, the CLI stub, and its tests.
+- **2026-12-11T15:51:27-08:00** — Added pagekeep.retry (policy, backoff, Retry-After) with tests.
+- **2026-12-11T15:52:03-08:00** — Added pagekeep.events and a private JSONL helper with tests.
+- **2026-12-11T15:52:08-08:00** — Added pagekeep.pace (global and per-host gaps, seeded from the event log) with tests.
+- **2026-12-11T15:56:51-08:00** — Added pagekeep.transport (address guard, urllib transport) and pagekeep.fetch (guards, caps, expect, retries, pacer and event use, robots opt-in) with tests, including a local-server test.
+- **2026-12-11T15:57:44-08:00** — Added pagekeep.store (FileBodies, JsonlBodies, Index, redaction hook) with tests.
+- **2026-12-11T15:58:36-08:00** — Added pagekeep.stop and pagekeep.download with tests.
+- **2026-12-11T15:59:41-08:00** — Added README usage, changelog entries, and package exports.
+- **2026-12-11T15:59:59-08:00** — Final checks at 7c3d51b: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 (199 passed, 98.5 percent coverage).
+- **2026-12-11T16:01:19-08:00** — PR opened: https://github.com/gitronald/pagekeep/pull/4
+- **2026-12-11T16:01:38-08:00** — The core is built and the draft PR is open. A second session re-ran the four checks on the branch (ruff check, ruff format, pyrefly, and pytest: 199 passed, 98.5 percent coverage, on Python 3.14 only) and read the transport. Not done: the first prerelease of step 7, and a run on Python 3.11 to 3.13. Held for the owner before the plan is marked implemented:
+    - 1. `fetch` and `download` are not exported from the package's top level, since each shares its module's name. Keep `from pagekeep.fetch import fetch`, or rename the modules so the top level can export the functions?
+    - 2. `moved` compares exact hostnames, so `www.example.org` against `example.org` counts as moved. Keep that, or compare the registrable domain?
+    - 3. With `robots=True`, a `robots.txt` that fails with a server error or a timeout allows everything. Keep that, or disallow?
+    - 4. The address guard resolves a host and the standard library resolves it again to connect, so a DNS answer that changes between the two is not caught. Close it by connecting to the checked address, or record it as a known limit?
+    - 5. The retry backoff and the Retry-After parsing were written from this plan's description alone. Compare them against the existing implementation the plan names before a consumer swaps one for the other?
