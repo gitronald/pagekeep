@@ -16,6 +16,8 @@ PUBLIC_ADDRESS = "93.184.216.34"
 
 
 def _fake_resolve(host: str, port: int) -> list[str]:
+    if host == "localhost" or host.endswith(".localhost"):
+        return ["127.0.0.1"]
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -25,7 +27,11 @@ def _fake_resolve(host: str, port: int) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Names resolve to a public address; IP literals resolve to themselves."""
+    """Names resolve to a public address; IP literals resolve to themselves.
+
+    `localhost` and names under it resolve to the loopback address, where the
+    local test server listens.
+    """
     monkeypatch.setattr(transport, "resolve_addresses", _fake_resolve)
     fetch_module.clear_robots_cache()
     yield

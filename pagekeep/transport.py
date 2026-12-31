@@ -2,15 +2,18 @@
 
 import ipaddress
 import socket
+import ssl
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from http.client import HTTPMessage, HTTPResponse
-from typing import IO, cast
+from http.client import HTTPConnection, HTTPMessage, HTTPResponse, HTTPSConnection
+from typing import IO, Any, cast
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import (
+    HTTPHandler,
     HTTPRedirectHandler,
+    HTTPSHandler,
     ProxyHandler,
     Request,
     build_opener,
@@ -22,9 +25,12 @@ class Refused(Exception):
 
 
 def resolve_addresses(host: str, port: int) -> list[str]:
-    """Every address `host` resolves to. Raises OSError when it does not resolve."""
+    """Every address `host` resolves to, in the resolver's order.
+
+    Raises OSError when it does not resolve.
+    """
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return sorted({str(info[4][0]) for info in infos})
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
 def address_allowed(address: str) -> bool:
@@ -35,11 +41,51 @@ def address_allowed(address: str) -> bool:
     return ip.is_global
 
 
+def checked_addresses(host: str, port: int) -> list[str]:
+    """The addresses `host` resolves to, once every one of them has passed.
+
+    Raises `Refused` when there is none or when any is not global, and OSError
+    when the host does not resolve.
+    """
+    addresses = resolve_addresses(host, port)
+    if not addresses:
+        raise Refused(f"{host} resolves to no address")
+    for address in addresses:
+        if not address_allowed(address):
+            raise Refused(f"{host} resolves to a non-global address")
+    return addresses
+
+
+def connect_checked(host: str, port: int, timeout: float | None) -> socket.socket:
+    """Open a connection to `host` at an address that has just passed the guard.
+
+    The host is resolved once here, every address is checked, and the socket
+    goes to one of those addresses, never to a second lookup of the name. So
+    an answer that changes between the check and the connection cannot reach
+    an address the guard would refuse.
+    """
+    last: OSError | None = None
+    for address in checked_addresses(host, port):
+        try:
+            sock = socket.create_connection((address, port), timeout)
+        except OSError as error:
+            last = error
+            continue
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return sock
+    assert last is not None  # checked_addresses returned at least one address
+    raise last
+
+
 def check_url(url: str) -> None:
     """Raise `Refused` unless `url` is http or https, to a global address.
 
     Needs a host and a valid port, and every address the host resolves to must
     be global. A host that does not resolve raises OSError, not `Refused`.
+
+    This is the early check, made before any request. The default transport
+    checks again as it connects (`connect_checked`), and that check is the
+    one the connection is bound to.
     """
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
@@ -53,14 +99,7 @@ def check_url(url: str) -> None:
         raise Refused("invalid port") from None
     if port == 0:
         raise Refused("invalid port")
-    addresses = resolve_addresses(
-        host, port or (443 if parts.scheme == "https" else 80)
-    )
-    if not addresses:
-        raise Refused(f"{host} resolves to no address")
-    for address in addresses:
-        if not address_allowed(address):
-            raise Refused(f"{host} resolves to a non-global address")
+    checked_addresses(host, port or (443 if parts.scheme == "https" else 80))
 
 
 @dataclass
@@ -119,6 +158,43 @@ class _GuardedRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _CheckedHTTPConnection(HTTPConnection):
+    """Connects to an address the guard has just passed."""
+
+    def connect(self) -> None:  # pyrefly: ignore[missing-override-decorator]
+        self.sock = connect_checked(self.host, self.port, self.timeout)
+
+
+class _CheckedHTTPSConnection(HTTPSConnection):
+    """The same, with the certificate still checked against the host name."""
+
+    def __init__(self, host: str, **kwargs: Any) -> None:
+        self._tls = ssl.create_default_context()
+        super().__init__(host, context=self._tls, **kwargs)
+
+    def connect(self) -> None:  # pyrefly: ignore[missing-override-decorator]
+        sock = connect_checked(self.host, self.port, self.timeout)
+        try:
+            self.sock = self._tls.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+
+class _CheckedHTTPHandler(HTTPHandler):
+    def http_open(  # pyrefly: ignore[missing-override-decorator]
+        self, req: Request
+    ) -> HTTPResponse:
+        return self.do_open(_CheckedHTTPConnection, req)
+
+
+class _CheckedHTTPSHandler(HTTPSHandler):
+    def https_open(  # pyrefly: ignore[missing-override-decorator]
+        self, req: Request
+    ) -> HTTPResponse:
+        return self.do_open(_CheckedHTTPSConnection, req)
+
+
 def open_url(
     url: str,
     *,
@@ -130,10 +206,15 @@ def open_url(
 ) -> HTTPResponse | HTTPError:
     """Open `url`, following redirects through the guard, never via a proxy.
 
-    An HTTP error status is returned like any response, not raised.
+    Every connection, for the first URL and for each redirect, goes to an
+    address checked as it connects. An HTTP error status is returned like any
+    response, not raised.
     """
     opener = build_opener(
-        ProxyHandler({}), _GuardedRedirects(guard, redirects, max_redirects)
+        ProxyHandler({}),
+        _CheckedHTTPHandler(),
+        _CheckedHTTPSHandler(),
+        _GuardedRedirects(guard, redirects, max_redirects),
     )
     try:
         return cast(

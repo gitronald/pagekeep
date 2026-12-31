@@ -1,6 +1,8 @@
 """Tests for pagekeep.transport, against the local server."""
 
 import gzip
+import socket
+import ssl
 import zlib
 
 import pytest
@@ -183,3 +185,137 @@ def test_redirect_loop_ends_as_an_error_status(
 ) -> None:
     response = urllib_transport(request(f"{server}/loop", max_redirects=3))
     assert response.status == 302
+
+
+# The connection is bound to the address the guard checked.
+
+
+def test_resolve_addresses_keeps_the_resolvers_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def infos(host: str, port: int, **kwargs: object) -> list[tuple[object, ...]]:
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))
+            for address in ["93.184.216.34", "1.1.1.1", "93.184.216.34"]
+        ]
+
+    monkeypatch.undo()  # the real resolve_addresses, over a fake getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", infos)
+    assert transport.resolve_addresses("example.org", 80) == [
+        "93.184.216.34",
+        "1.1.1.1",
+    ]
+
+
+def test_transport_connects_to_the_checked_address(
+    allow_loopback: None, server: str
+) -> None:
+    # `pinned.localhost` is resolved by the fixture, to the loopback address.
+    # The request arrives, so the socket went where the check said.
+    port = server.rsplit(":", 1)[1]
+    response = urllib_transport(request(f"http://pinned.localhost:{port}/ok"))
+    assert response.body == b"hello"
+
+
+def test_an_answer_that_changes_after_the_check_is_refused(
+    monkeypatch: pytest.MonkeyPatch, server: str
+) -> None:
+    answers = iter([["93.184.216.34"], ["127.0.0.1"]])
+    monkeypatch.setattr(
+        transport, "resolve_addresses", lambda host, port: next(answers)
+    )
+    port = server.rsplit(":", 1)[1]
+    url = f"http://rebind.example.org:{port}/ok"
+    check_url(url)  # the early check sees the public address
+    with pytest.raises(Refused):
+        urllib_transport(request(url))  # the connection sees the loopback one
+
+
+def test_connect_checked_tries_the_next_address(
+    monkeypatch: pytest.MonkeyPatch, allow_loopback: None, server: str
+) -> None:
+    port = int(server.rsplit(":", 1)[1])
+    monkeypatch.setattr(
+        transport, "resolve_addresses", lambda host, port: ["127.0.0.2", "127.0.0.1"]
+    )
+    tried: list[str] = []
+    real = socket.create_connection
+
+    def connect(address: tuple[str, int], timeout: float | None) -> socket.socket:
+        tried.append(address[0])
+        if address[0] == "127.0.0.2":
+            raise ConnectionRefusedError("nothing listens here")
+        return real(address, timeout)
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    transport.connect_checked("example.org", port, 5.0).close()
+    assert tried == ["127.0.0.2", "127.0.0.1"]
+
+
+def test_connect_checked_raises_the_last_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def connect(address: tuple[str, int], timeout: float | None) -> socket.socket:
+        raise ConnectionRefusedError(address[0])
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(
+        transport, "resolve_addresses", lambda host, port: ["1.1.1.1", "8.8.8.8"]
+    )
+    with pytest.raises(ConnectionRefusedError, match=r"8\.8\.8\.8"):
+        transport.connect_checked("example.org", 443, 5.0)
+
+
+class _FakeTLS:
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.names: list[str | None] = []
+
+    def wrap_socket(
+        self, sock: socket.socket, server_hostname: str | None = None
+    ) -> socket.socket:
+        self.names.append(server_hostname)
+        if self.fail:
+            raise ssl.SSLError("handshake failed")
+        return sock
+
+
+def test_https_checks_the_certificate_against_the_host_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ours, theirs = socket.socketpair()
+    seen: list[tuple[str, int]] = []
+
+    def connect(host: str, port: int, timeout: float | None) -> socket.socket:
+        seen.append((host, port))
+        return ours
+
+    monkeypatch.setattr(transport, "connect_checked", connect)
+    connection = transport._CheckedHTTPSConnection("example.org", timeout=5.0)
+    tls = _FakeTLS()
+    connection._tls = tls  # type: ignore[assignment]
+    connection.connect()
+    assert seen == [("example.org", 443)]
+    assert tls.names == ["example.org"]
+    assert connection.sock is ours
+    connection.close()
+    theirs.close()
+
+
+def test_https_closes_the_socket_when_the_handshake_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ours, theirs = socket.socketpair()
+    monkeypatch.setattr(transport, "connect_checked", lambda host, port, timeout: ours)
+    connection = transport._CheckedHTTPSConnection("example.org", timeout=5.0)
+    connection._tls = _FakeTLS(fail=True)  # type: ignore[assignment]
+    with pytest.raises(ssl.SSLError):
+        connection.connect()
+    assert ours.fileno() == -1
+    theirs.close()
+
+
+def test_https_requires_a_certificate_that_matches() -> None:
+    connection = transport._CheckedHTTPSConnection("example.org", timeout=5.0)
+    assert connection._tls.check_hostname
+    assert connection._tls.verify_mode == ssl.CERT_REQUIRED
