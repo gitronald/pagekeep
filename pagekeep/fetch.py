@@ -36,6 +36,7 @@ Outcome = Literal[
 ]
 
 Expect = Literal["any", "document", "html"]
+SameSite = Callable[[str, str], bool]
 
 _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _ROBOTS_MAX_BYTES = 512 * 1024
@@ -97,14 +98,29 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
 
 
+def same_host(requested_url: str, final_url: str) -> bool:
+    """True when both URLs name one host, ignoring case and a leading `www.`.
+
+    The default for `fetch`'s `same_site`. It reads no list of public
+    suffixes, so any other subdomain is another host.
+    """
+    return _host(requested_url).removeprefix("www.") == _host(final_url).removeprefix(
+        "www."
+    )
+
+
 def _classify(
-    url: str, response: TransportResponse, expect: Expect, final_url: str
+    url: str,
+    response: TransportResponse,
+    expect: Expect,
+    final_url: str,
+    same_site: SameSite,
 ) -> Outcome:
     status = response.status
     if 200 <= status < 300:
         if _is_not_document(url, response, expect):
             return "not-a-document"
-        if _host(final_url) != _host(url):
+        if not same_site(url, final_url):
             return "moved"
         return "ok"
     if status in (401, 403, 429, 503):
@@ -166,6 +182,7 @@ def fetch(
     max_redirects: int = 10,
     expect: Expect = "any",
     robots: bool = False,
+    same_site: SameSite = same_host,
     retry: RetryPolicy = RetryPolicy(),
     pacer: PacerLike | None = None,
     events: EventLog | None = None,
@@ -176,6 +193,14 @@ def fetch(
 
     Never raises for a network or HTTP problem: the outcome says what went
     wrong. `sleep` waits between retries; pacing sleeps belong to the pacer.
+
+    `same_site(requested_url, final_url)` decides whether a 2xx answer that
+    arrived after redirects is still the site that was asked for; when it
+    returns false the outcome is `moved`. The default is `same_host`.
+
+    With `robots=True`, a `robots.txt` that answers 401 or 403 forbids every
+    URL on its host. One that is missing, or that fails any other way (a
+    server error, a timeout), allows every URL.
     """
     started = time.monotonic()
     fetched_at = _now()
@@ -317,7 +342,7 @@ def fetch(
             outcome = "blocked"
         else:
             final = response.final_url or url
-            outcome = _classify(url, response, expect, final)
+            outcome = _classify(url, response, expect, final, same_site)
         done = record(outcome, attempts=attempt, response=response, error=error)
         log_request(done, attempt=attempt, slept=slept, outcome=outcome)
         if pacer is not None:

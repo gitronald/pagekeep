@@ -9,7 +9,7 @@ import pytest
 from pagekeep import _jsonl
 from pagekeep.client import Client
 from pagekeep.events import EventLog
-from pagekeep.fetch import Fetched, clear_robots_cache, fetch
+from pagekeep.fetch import Fetched, clear_robots_cache, fetch, same_host
 from pagekeep.retry import NO_RETRY, RetryPolicy
 from pagekeep.transport import Refused, TransportRequest, TransportResponse
 
@@ -152,9 +152,47 @@ def test_final_url_on_another_host_is_moved() -> None:
     assert result.body
 
 
-def test_subdomain_counts_as_another_site() -> None:
-    result, _, _ = run(reply(final_url="https://www.example.org/x.pdf"))
+@pytest.mark.parametrize(
+    ("requested", "final"),
+    [
+        ("https://example.org/a.pdf", "https://www.example.org/a.pdf"),
+        ("https://www.example.org/a.pdf", "https://example.org/a.pdf"),
+        ("https://example.org/a.pdf", "https://EXAMPLE.org/b.pdf"),
+        ("http://example.org/a.pdf", "https://example.org/a.pdf"),
+    ],
+)
+def test_a_leading_www_is_the_same_site(requested: str, final: str) -> None:
+    result, _, _ = run(reply(final_url=final), url=requested)
+    assert result.outcome == "ok"
+
+
+def test_another_subdomain_is_another_site() -> None:
+    result, _, _ = run(reply(final_url="https://files.example.org/x.pdf"))
     assert result.outcome == "moved"
+
+
+def test_same_site_is_the_callers_to_decide() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def one_domain(requested_url: str, final_url: str) -> bool:
+        seen.append((requested_url, final_url))
+        return final_url.split("/")[2].endswith("example.org")
+
+    final = "https://files.example.org/x.pdf"
+    result, _, _ = run(reply(final_url=final), same_site=one_domain)
+    assert result.outcome == "ok"
+    assert seen == [(URL, final)]
+    strict, _, _ = run(
+        reply(final_url="https://www.example.org/x.pdf"),
+        same_site=lambda requested_url, final_url: False,
+    )
+    assert strict.outcome == "moved"
+
+
+def test_same_host() -> None:
+    assert same_host("https://example.org/a", "https://www.example.org/b")
+    assert not same_host("https://example.org/a", "https://example.net/a")
+    assert not same_host("https://example.org/a", "not a url")
 
 
 def test_truncated_body_is_kept_and_flagged() -> None:
@@ -460,6 +498,16 @@ def test_robots_server_error_allows_everything() -> None:
         ).outcome
         == "ok"
     )
+
+
+def test_robots_timeout_allows_everything() -> None:
+    def transport(request: TransportRequest) -> TransportResponse:
+        if request.url.endswith("/robots.txt"):
+            raise TimeoutError("timed out")
+        return reply()
+
+    result = fetch(URL, client=CLIENT, transport=transport, robots=True, retry=NO_RETRY)
+    assert result.outcome == "ok"
 
 
 def test_robots_fetch_is_paced() -> None:
