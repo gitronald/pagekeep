@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
-from pagekeep.fetch import Fetched, Outcome
+from pagekeep._fetch import Fetched, Outcome
 
 
 class StopAfter:

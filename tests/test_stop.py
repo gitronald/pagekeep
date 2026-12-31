@@ -2,7 +2,7 @@
 
 import pytest
 
-from pagekeep.fetch import Fetched, Outcome
+from pagekeep import Fetched, Outcome
 from pagekeep.stop import StopAfter
 
 

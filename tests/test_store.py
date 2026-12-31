@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pagekeep import _jsonl
-from pagekeep.fetch import Fetched, Outcome
+from pagekeep import Fetched, Outcome, _jsonl
 from pagekeep.store import (
     BodyStore,
     FileBodies,

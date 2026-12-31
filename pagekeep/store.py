@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from pagekeep import _jsonl
-from pagekeep.fetch import Fetched, Outcome
+from pagekeep._fetch import Fetched, Outcome
 
 # A body is kept as the document only when the fetch got one.
 STORED_OUTCOMES: frozenset[str] = frozenset({"ok", "moved"})

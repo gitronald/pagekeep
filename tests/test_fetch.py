@@ -1,4 +1,4 @@
-"""Tests for pagekeep.fetch: a fake transport, plus the local server."""
+"""Tests for fetch: a fake transport, plus the local server."""
 
 import hashlib
 from collections.abc import Callable
@@ -6,10 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from pagekeep import _jsonl
+from pagekeep import Fetched, _jsonl, clear_robots_cache, fetch, same_host
 from pagekeep.client import Client
 from pagekeep.events import EventLog
-from pagekeep.fetch import Fetched, clear_robots_cache, fetch, same_host
 from pagekeep.retry import NO_RETRY, RetryPolicy
 from pagekeep.transport import Refused, TransportRequest, TransportResponse
 

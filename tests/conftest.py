@@ -9,8 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from pagekeep import fetch as fetch_module
-from pagekeep import transport
+from pagekeep import clear_robots_cache, transport
 
 PUBLIC_ADDRESS = "93.184.216.34"
 
@@ -33,9 +32,9 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     local test server listens.
     """
     monkeypatch.setattr(transport, "resolve_addresses", _fake_resolve)
-    fetch_module.clear_robots_cache()
+    clear_robots_cache()
     yield
-    fetch_module.clear_robots_cache()
+    clear_robots_cache()
 
 
 @pytest.fixture

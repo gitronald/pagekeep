@@ -1,12 +1,12 @@
-"""Tests for pagekeep.download, against the local server."""
+"""Tests for download, against the local server."""
 
 import hashlib
 from pathlib import Path
 
 import pytest
 
+from pagekeep import DownloadError, HashMismatch, download
 from pagekeep.client import Client
-from pagekeep.download import DownloadError, HashMismatch, download
 from pagekeep.transport import Refused
 
 CLIENT = Client(name="mytool", version="1.0")
