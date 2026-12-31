@@ -1,7 +1,7 @@
 ---
 id: 0
 slug: core-fetch-and-store
-status: active
+status: implemented
 branch: feature/000-core-fetch-and-store
 created: 2026-11-23T18:07:02-08:00
 concluded:
@@ -280,3 +280,4 @@ pinned hash, renames into place, and cleans up on any failure.
   - 5 (the retry code): compared with the existing implementation and corrected. `retry_after_seconds` now takes fractional seconds, reads a negative number as 0, rejects `inf` and `nan`, and takes `now` as seconds since the epoch. The backoff's exponent is capped, and `backoff_base` and `max_wait` must be finite.
   - Checks at the tip: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 (219 passed, 98.95 percent coverage, Python 3.14). One live request each to an https and an http page returned `ok` through the new connection path.
   - Not done: the first prerelease of step 7, which waits on the owner.
+- **2026-12-31T15:45:15-08:00** — Implemented: 19 commits ahead of `dev`.
