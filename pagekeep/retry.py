@@ -1,14 +1,15 @@
 """When to ask again: the retry policy, backoff, and Retry-After."""
 
+import math
 import random
-import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 
-_DIGITS = re.compile(r"\d+")
 _NEVER_RETRIED = frozenset({401, 403})
+_MAX_EXPONENT = 60  # keeps the doubling inside a float
 
 
 @dataclass(frozen=True)
@@ -29,36 +30,45 @@ class RetryPolicy:
             )
         if self.max_retries < 0:
             raise ValueError("max_retries must be 0 or more")
-        if self.backoff_base < 0 or self.max_wait < 0:
-            raise ValueError("backoff_base and max_wait must be 0 or more")
+        for name, value in (
+            ("backoff_base", self.backoff_base),
+            ("max_wait", self.max_wait),
+        ):
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be a finite number >= 0, got {value!r}")
 
     def backoff(self, attempt: int, rand: Callable[[], float] = random.random) -> float:
         """Seconds to wait before retry number `attempt` (0 for the first)."""
-        step = self.backoff_base * 2**attempt
+        step = self.backoff_base * 2 ** min(attempt, _MAX_EXPONENT)
         return min(self.max_wait, step + rand() * step / 2)
 
 
 NO_RETRY = RetryPolicy(statuses=frozenset(), connection_errors=False, max_retries=0)
 
 
-def retry_after_seconds(value: str | None, now: datetime | None = None) -> float | None:
-    """Parse a Retry-After header, as whole seconds or an HTTP date.
+def retry_after_seconds(value: str | None, now: float | None = None) -> float | None:
+    """Parse a Retry-After header, as a number of seconds or an HTTP date.
 
     Returns seconds to wait (never negative), or None when the header is absent
-    or cannot be read. `now` is only used for the date form.
+    or cannot be read. A date is measured from `now`, a time in seconds since
+    the epoch (default `time.time()`), and a date with no zone is read as UTC.
     """
     if value is None:
         return None
     text = value.strip()
-    if _DIGITS.fullmatch(text):
-        return float(text)
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        pass
+    else:
+        return max(0.0, seconds) if math.isfinite(seconds) else None
     try:
         when = parsedate_to_datetime(text)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, IndexError):
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
-    current = now if now is not None else datetime.now(UTC)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=UTC)
-    return max(0.0, (when - current).total_seconds())
+    current = time.time() if now is None else now
+    return max(0.0, when.timestamp() - current)
