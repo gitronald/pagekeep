@@ -9,8 +9,7 @@ core uses only the standard library.
 ```python
 from pathlib import Path
 
-from pagekeep import Client, EventLog, FileBodies, Index, Pacer, StopAfter
-from pagekeep.fetch import fetch
+from pagekeep import Client, EventLog, FileBodies, Index, Pacer, StopAfter, fetch
 
 client = Client(
     name="mytool",
@@ -48,20 +47,33 @@ problem: the `outcome` says what happened.
 | `failed` | a transport error, a timeout, or any other status |
 | `refused` | the address guard stopped it before any request |
 | `disallowed` | `robots=True` and `robots.txt` forbids the URL |
-| `moved` | 2xx at a final URL on another host |
+| `moved` | 2xx at a final URL that `same_site` says is another site |
 
 ## What it guards
 
 - Only http and https, to hosts whose every address is globally routable. The
   check runs again on every redirect.
+- Each connection goes to an address that was checked as it connected, so a
+  name that resolves differently a moment later cannot reach a private
+  address.
 - The raw read and any gzip or deflate output are capped at `max_bytes`. A cut
   body is kept and flagged `truncated`.
 - The User-Agent is always built from a `Client`. There is no browser preset.
-- `robots.txt` is opt-in (`robots=True`), read once per host per process.
+- `robots.txt` is opt-in (`robots=True`), read once per host per process. A
+  `robots.txt` that answers 401 or 403 forbids its whole host. One that is
+  missing, or that fails with a server error or a timeout, allows everything.
 - Retries cover 429, 503, and connection errors, with backoff. 401 and 403 are
   never retried. A `Retry-After` longer than `max_wait` ends the retries at
   once as `blocked`.
 - The event log keeps only scheme, host, and path of each URL, never the query.
+
+## Moved
+
+A 2xx answer that arrived after redirects is `moved` when it ended on another
+site. By default that means another host, ignoring case and a leading `www.`,
+so `example.org` and `www.example.org` are one site and `files.example.org` is
+another. Pass `same_site=` to decide for yourself; it is called with the
+requested URL and the final URL and returns whether they are the same site.
 
 ## Store
 
@@ -72,8 +84,11 @@ so a refetch of the same content writes nothing new. `JsonlBodies` keeps
 bodies in one JSONL file. Pass `redact=` to `Index` to transform a body before
 it is stored; the line then carries `stored_sha256` beside `sha256`.
 
-`pagekeep.download.download(url, dest, sha256=..., client=...)` streams a file to `<dest>.part`,
-checks the pinned hash, and renames it into place.
+`download(url, dest, sha256=..., client=...)` streams a file to `<dest>.part`,
+checks the pinned hash, and renames it into place. It raises `Refused` when
+the address guard stops it, and `DownloadError` for a status that is not 2xx.
+
+Everything above is imported from the top level: `from pagekeep import fetch, download`.
 
 ## Development
 
