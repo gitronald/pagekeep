@@ -1,5 +1,6 @@
 """Tests for pagekeep.store."""
 
+import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -283,3 +284,9 @@ def test_the_same_bytes_under_two_content_types_get_two_names() -> None:
     assert suffix_for(b"hi", "text/plain") == ".txt"
     assert suffix_for(b"hi", "application/octet-stream") == ".bin"
     assert suffix_for(b"hi", "TEXT/Plain; charset=utf-8") == ".txt"
+
+
+def test_the_index_does_not_store_response_headers(tmp_path: Path) -> None:
+    index = Index(tmp_path / "index.jsonl", FileBodies(tmp_path / "bodies"))
+    line = index.add("k", dataclasses.replace(make(), headers={"set-cookie": "a=b"}))
+    assert "headers" not in line

@@ -2,6 +2,7 @@
 
 import gzip
 import ipaddress
+import json
 import threading
 import zlib
 from collections.abc import Iterator
@@ -111,6 +112,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(503, b"busy", {"Content-Encoding": "gzip", "Retry-After": "7"})
         elif path == "/caf%C3%A9":
             self._send(200, b"coffee")
+        elif path == "/sent":
+            sent = {name.lower(): value for name, value in self.headers.items()}
+            self._send(200, json.dumps(sent).encode())
+        elif path == "/set-cookie":
+            self._send(
+                302, headers={"Location": "/sent", "Set-Cookie": "session=abc; Path=/"}
+            )
         elif path == "/file.bin":
             self._send(200, b"pinned contents")
         else:
