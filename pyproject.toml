@@ -1,26 +1,21 @@
 [project]
 name = "pagekeep"
-version = "0.1.0a0"
-description = ""
+version = "0.1.0"
+description = "Fetch a web page or document politely, record what the fetch can vouch for, and keep the body."
 authors = [
     {name = "gitronald", email = "gitronald@users.noreply.github.com"}
 ]
 requires-python = ">=3.11"
-dependencies = [
-    "typer",
-]
+dependencies = []
 readme = "README.md"
 license = "MIT"
 
 [project.urls]
 repository = "https://github.com/gitronald/pagekeep"
 
-[project.scripts]
-pagekeep = "pagekeep.cli:app"
-
 # repotemplates release stamp, set by init.sh and install-template; inert to consumers.
 [tool.repotemplates]
-version = "0.18.0"
+version = "0.22.2"
 
 [build-system]
 requires = ["hatchling"]
