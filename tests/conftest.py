@@ -106,6 +106,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "1000")
             self.end_headers()
             self.wfile.write(b"%PDF-1.7 ")
+        elif path == "/short-404":
+            self.send_response(404)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"gone")
         elif path == "/brotli":
             self._send(200, b"not really", {"Content-Encoding": "br"})
         elif path == "/busy-mislabelled":

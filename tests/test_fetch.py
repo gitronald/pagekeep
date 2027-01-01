@@ -842,3 +842,11 @@ def test_the_answers_headers_are_on_the_record() -> None:
 def test_a_fetch_with_no_answer_has_no_headers() -> None:
     result, _, _ = run(OSError("down"), retry=NO_RETRY)
     assert result.headers == {}
+
+
+def test_a_short_body_on_an_error_status_keeps_the_status(
+    allow_loopback: None, server: str
+) -> None:
+    result = fetch(f"{server}/short-404", client=CLIENT, retry=NO_RETRY)
+    assert (result.outcome, result.status, result.body) == ("missing", 404, b"gone")
+    assert result.truncated and result.error is None

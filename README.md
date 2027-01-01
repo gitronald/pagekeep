@@ -44,7 +44,7 @@ problem: the `outcome` says what happened.
 | `blocked` | 401, 403, 429, or 503 left after retries |
 | `missing` | 404 or 410 |
 | `not-a-document` | `expect="document"` got HTML, or a `.pdf` URL answered with something else; `expect="html"` got anything but HTML |
-| `failed` | a transport error, a timeout, a body cut short of its declared length, a URL or an encoding that cannot be handled, or any other status |
+| `failed` | a transport error, a timeout, a 2xx body cut short of its declared length, a URL or an encoding that cannot be handled, or any other status |
 | `refused` | the address guard stopped it: before any request for the URL itself, or at a redirect that led to a refused address |
 | `disallowed` | `robots=True` and `robots.txt` forbids the URL |
 | `moved` | 2xx at a final URL that `same_site` says is another site |
