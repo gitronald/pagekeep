@@ -473,3 +473,13 @@ def test_one_tls_context_is_shared() -> None:
     first = transport._CheckedHTTPSConnection("example.org", timeout=5.0)
     second = transport._CheckedHTTPSConnection("example.net", timeout=5.0)
     assert first._tls is second._tls
+
+
+def test_an_empty_compressed_body_is_empty_not_cut() -> None:
+    assert decode_body(b"", "gzip", 100) == (b"", False)
+    assert decode_body(b"", "deflate", 100) == (b"", False)
+
+
+def test_a_redirect_limit_above_the_standard_librarys_is_kept() -> None:
+    handler = transport._GuardedRedirects(lambda url: None, [], 25)
+    assert handler.max_redirections == 26

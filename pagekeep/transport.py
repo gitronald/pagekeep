@@ -176,6 +176,8 @@ class _GuardedRedirects(HTTPRedirectHandler):
         self, guard: Callable[[str], None], hops: list[str], limit: int
     ) -> None:
         super().__init__()
+        # The standard library's own count stays out of the way of `limit`.
+        setattr(self, "max_redirections", limit + 1)  # a ClassVar in the stubs
         self._guard = guard
         self._hops = hops
         self._limit = limit
@@ -316,7 +318,7 @@ def decode_body(raw: bytes, encoding: str | None, cap: int) -> tuple[bytes, bool
     `zlib.error`.
     """
     name = (encoding or "").strip().lower()
-    if name in ("", "identity"):
+    if name in ("", "identity") or not raw:
         return raw[:cap], len(raw) > cap
     if name in ("gzip", "x-gzip"):
         wbits = 31
