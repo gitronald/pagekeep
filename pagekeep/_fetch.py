@@ -1,9 +1,10 @@
 """One guarded request, and the record of what it could vouch for."""
 
 import hashlib
+import re
 import time
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from http.client import HTTPException
@@ -40,6 +41,7 @@ SameSite = Callable[[str, str], bool]
 
 _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _ROBOTS_MAX_BYTES = 512 * 1024
+_TOKEN = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,31 @@ class Fetched:
     truncated: bool
     error: str | None
     body: bytes = field(repr=False, default=b"")
+
+
+_OWN_HEADERS = frozenset({"user-agent", "accept-encoding"})
+
+
+def _request_headers(client: Client, extra: Mapping[str, str] | None) -> dict[str, str]:
+    """The headers one request carries: pagekeep's own, then the caller's.
+
+    Raises ValueError for a header the caller may not set, or one that could
+    split a header line.
+    """
+    headers = {"Accept": "*/*"}
+    for name, value in (extra or {}).items():
+        if name.lower() in _OWN_HEADERS:
+            raise ValueError(f"the {name} header is set by pagekeep, not the caller")
+        if not _TOKEN.fullmatch(name):
+            raise ValueError(f"not a header name: {name!r}")
+        if not (value.isascii() and value.isprintable()):
+            raise ValueError(f"the {name} header must be plain printable ASCII")
+        for known in [key for key in headers if key.lower() == name.lower()]:
+            del headers[known]
+        headers[name] = value
+    headers["User-Agent"] = client.user_agent
+    headers["Accept-Encoding"] = "gzip, deflate"
+    return headers
 
 
 _robots_cache: dict[tuple[str, str], RobotFileParser] = {}
@@ -183,6 +210,7 @@ def fetch(
     url: str,
     *,
     client: Client,
+    headers: Mapping[str, str] | None = None,
     timeout: float = 20.0,
     max_bytes: int = 5 * 2**20,
     max_redirects: int = 10,
@@ -200,8 +228,16 @@ def fetch(
     Never raises for a network or HTTP problem, or for a URL that cannot be
     parsed or sent: the outcome says what went wrong. It raises ValueError
     only for a setting that makes no sense (`max_bytes` below 1, `timeout` not
-    above 0, or a negative `max_redirects`). `sleep` waits between retries;
-    pacing sleeps belong to the pacer.
+    above 0, a negative `max_redirects`, or a header the caller may not set).
+    `sleep` waits between retries; pacing sleeps belong to the pacer.
+
+    `headers` adds request headers, such as `Accept` or `Accept-Language`,
+    and replaces the default `Accept: */*`. `User-Agent` and
+    `Accept-Encoding` are not the caller's to set: the first always comes
+    from `client`. The headers are not sent with the `robots.txt` request.
+
+    A cookie that a redirect sets is sent on the hops after it and dropped
+    when the attempt ends. None is carried to a retry or to another fetch.
 
     `same_site(requested_url, final_url)` decides whether a 2xx answer that
     ended at another URL is still the site that was asked for; when it
@@ -222,6 +258,7 @@ def fetch(
         raise ValueError("timeout must be above 0")
     if max_redirects < 0:
         raise ValueError("max_redirects must be 0 or more")
+    sent = _request_headers(client, headers)
     started = time.monotonic()
     fetched_at = _now()
     host = _host(url)
@@ -312,11 +349,6 @@ def fetch(
         log_request(done, attempt=0, slept=0.0, outcome="disallowed")
         return done
 
-    headers = {
-        "User-Agent": client.user_agent,
-        "Accept": "*/*",
-        "Accept-Encoding": "gzip, deflate",
-    }
     attempt = 0
     while True:
         slept = pacer.wait(host) if pacer is not None else 0.0
@@ -324,7 +356,7 @@ def fetch(
         redirects = []  # this attempt's hops only, not an earlier attempt's
         request = TransportRequest(
             url=url,
-            headers=headers,
+            headers=sent,
             timeout=timeout,
             max_bytes=max_bytes,
             max_redirects=max_redirects,

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `fetch` takes `headers`, for request headers such as `Accept` and `Accept-Language`. `User-Agent` and `Accept-Encoding` stay pagekeep's to set.
+- A cookie that a redirect sets is sent on the later hops of the same request, for `fetch` and `download`, and dropped when the request ends.
+- `check_url` is public: the address check on its own, for a URL that is handed to something other than `fetch`.
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

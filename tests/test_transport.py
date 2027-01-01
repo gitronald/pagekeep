@@ -483,3 +483,11 @@ def test_an_empty_compressed_body_is_empty_not_cut() -> None:
 def test_a_redirect_limit_above_the_standard_librarys_is_kept() -> None:
     handler = transport._GuardedRedirects(lambda url: None, [], 25)
     assert handler.max_redirections == 26
+
+
+def test_check_url_is_public() -> None:
+    import pagekeep
+
+    assert pagekeep.check_url is transport.check_url
+    with pytest.raises(transport.Refused):
+        pagekeep.check_url("http://127.0.0.1/")

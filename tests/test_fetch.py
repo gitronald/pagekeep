@@ -1,6 +1,7 @@
 """Tests for fetch: a fake transport, plus the local server."""
 
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -761,3 +762,73 @@ def test_real_transport_redirect_limit(allow_loopback: None, server: str) -> Non
     assert (result.outcome, result.status) == ("failed", 302)
     assert result.redirects == (f"{server}/chain2",)
     assert result.final_url == result.redirects[-1]
+
+
+def test_caller_headers_are_sent_with_pagekeeps_own() -> None:
+    _, script, _ = run(
+        reply(), headers={"accept": "text/html", "Accept-Language": "en-US,en;q=0.5"}
+    )
+    sent = script.requests[0].headers
+    assert sent == {
+        "accept": "text/html",
+        "Accept-Language": "en-US,en;q=0.5",
+        "User-Agent": CLIENT.user_agent,
+        "Accept-Encoding": "gzip, deflate",
+    }
+
+
+def test_the_default_accept_header_stays_without_caller_headers() -> None:
+    _, script, _ = run(reply())
+    assert script.requests[0].headers["Accept"] == "*/*"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"User-Agent": "Mozilla/5.0"},
+        {"user-agent": "Mozilla/5.0"},
+        {"Accept-Encoding": "br"},
+        {"X-Note": "one\r\nX-Other: two"},
+        {"Bad Name": "value"},
+        {"": "value"},
+    ],
+)
+def test_headers_the_caller_may_not_set_raise(headers: dict[str, str]) -> None:
+    with pytest.raises(ValueError):
+        run(reply(), headers=headers)
+
+
+def test_caller_headers_are_not_sent_for_robots_txt() -> None:
+    _, script, _ = run(
+        reply(404, b"", content_type=None),
+        reply(),
+        robots=True,
+        headers={"Accept-Language": "en"},
+    )
+    assert "Accept-Language" not in script.requests[0].headers
+    assert script.requests[1].headers["Accept-Language"] == "en"
+
+
+def test_real_transport_sends_caller_headers(allow_loopback: None, server: str) -> None:
+    result = fetch(
+        f"{server}/sent", client=CLIENT, headers={"Accept-Language": "en-US"}
+    )
+    sent = json.loads(result.body)
+    assert sent["accept-language"] == "en-US"
+    assert sent["user-agent"] == CLIENT.user_agent
+
+
+def test_a_cookie_set_by_a_redirect_is_sent_on_the_next_hop(
+    allow_loopback: None, server: str
+) -> None:
+    result = fetch(f"{server}/set-cookie", client=CLIENT)
+    assert result.outcome == "ok"
+    assert json.loads(result.body)["cookie"] == "session=abc"
+
+
+def test_a_cookie_is_not_carried_to_the_next_fetch(
+    allow_loopback: None, server: str
+) -> None:
+    fetch(f"{server}/set-cookie", client=CLIENT)
+    result = fetch(f"{server}/sent", client=CLIENT)
+    assert "cookie" not in json.loads(result.body)
