@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
 ### Fixed
 
 - A body that ends short of its declared length on a status outside 2xx no longer loses the status: the answer comes back with what was received, flagged `truncated`. A short 2xx body is still a failure.

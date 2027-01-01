@@ -1,6 +1,6 @@
 [project]
 name = "pagekeep"
-version = "0.2.1a0"
+version = "0.2.1"
 description = "Fetch a web page or document politely, record what the fetch can vouch for, and keep the body."
 authors = [
     {name = "gitronald", email = "gitronald@users.noreply.github.com"}
