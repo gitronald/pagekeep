@@ -832,3 +832,13 @@ def test_a_cookie_is_not_carried_to_the_next_fetch(
     fetch(f"{server}/set-cookie", client=CLIENT)
     result = fetch(f"{server}/sent", client=CLIENT)
     assert "cookie" not in json.loads(result.body)
+
+
+def test_the_answers_headers_are_on_the_record() -> None:
+    result, _, _ = run(reply(etag='"abc"'))
+    assert result.headers == {"etag": '"abc"', "content-type": "application/pdf"}
+
+
+def test_a_fetch_with_no_answer_has_no_headers() -> None:
+    result, _, _ = run(OSError("down"), retry=NO_RETRY)
+    assert result.headers == {}

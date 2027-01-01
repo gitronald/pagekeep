@@ -51,6 +51,8 @@ class Fetched:
     `redirects` lists the URL each redirect led to, in order, so `final_url`
     is its last entry when there are any. `bytes` and `sha256` describe the
     body as received (after gzip or deflate), before any redaction.
+    `headers` holds the final answer's headers, with lower-case names; it is
+    empty when there was no answer, and it is not written to an `Index`.
     """
 
     requested_url: str
@@ -67,6 +69,7 @@ class Fetched:
     truncated: bool
     error: str | None
     body: bytes = field(repr=False, default=b"")
+    headers: dict[str, str] = field(repr=False, default_factory=dict[str, str])
 
 
 _OWN_HEADERS = frozenset({"user-agent", "accept-encoding"})
@@ -300,6 +303,7 @@ def fetch(
             truncated=response.truncated if response is not None else False,
             error=error,
             body=body,
+            headers=dict(response.headers) if response is not None else {},
         )
 
     def log_request(
