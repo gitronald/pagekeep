@@ -3,13 +3,14 @@
 import base64
 import dataclasses
 import hashlib
+import json
 import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
 from pagekeep import _jsonl
-from pagekeep._fetch import Fetched, Outcome
+from pagekeep._fetch import Fetched, Outcome, mime_type
 
 # A body is kept as the document only when the fetch got one.
 STORED_OUTCOMES: frozenset[str] = frozenset({"ok", "moved"})
@@ -32,16 +33,16 @@ def storable(record: Fetched) -> bool:
 
 
 def suffix_for(body: bytes, content_type: str | None) -> str:
-    """A file suffix from the bytes: `%PDF` is `.pdf`, zip magic `.docx`.
+    """A file suffix: `%PDF` bytes are `.pdf`, and zip magic is `.docx`.
 
-    Anything else falls back to the content type, then to `.bin`.
+    Anything else takes its suffix from the content type, then falls back to
+    `.bin`. So the same bytes served under two content types get two names.
     """
     if body.startswith(b"%PDF"):
         return ".pdf"
     if body.startswith(b"PK\x03\x04"):
         return ".docx"
-    mime = (content_type or "").split(";", 1)[0].strip().lower()
-    return _CONTENT_SUFFIXES.get(mime, ".bin")
+    return _CONTENT_SUFFIXES.get(mime_type(content_type) or "", ".bin")
 
 
 def _ref_for(body: bytes) -> str:
@@ -59,7 +60,7 @@ class BodyStore(Protocol):
 
 
 class FileBodies(BodyStore):
-    """One file per body: `<dir>/<sha256[:16]><suffix>`, suffix from the bytes.
+    """One file per body: `<dir>/<sha256[:16]><suffix>` (see `suffix_for`).
 
     Bodies are named by hash, so a refetch of the same content writes no new
     file, and a synced folder does not upload it again.
@@ -92,16 +93,30 @@ class JsonlBodies(BodyStore):
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._refs: set[str] | None = None
+        self._offsets: dict[str, int] | None = None
 
-    def _known(self) -> set[str]:
-        if self._refs is None:
-            self._refs = {
-                row["ref"]
-                for row in _jsonl.read(self.path)
-                if isinstance(row.get("ref"), str)
-            }  # type: ignore[misc]
-        return self._refs
+    def _scan(self) -> dict[str, int]:
+        """Where each reference's line starts. The last line for a ref wins."""
+        offsets: dict[str, int] = {}
+        if self.path.exists():
+            with self.path.open("rb") as handle:
+                start = 0
+                for raw in handle:
+                    try:
+                        row = json.loads(raw)
+                    except ValueError:
+                        row = None
+                    if isinstance(row, dict):
+                        ref = row.get("ref")  # type: ignore[misc]
+                        if isinstance(ref, str):
+                            offsets[ref] = start
+                    start += len(raw)
+        return offsets
+
+    def _known(self) -> dict[str, int]:
+        if self._offsets is None:
+            self._offsets = self._scan()
+        return self._offsets
 
     def put(self, record: Fetched) -> str | None:
         if not storable(record):
@@ -114,23 +129,24 @@ class JsonlBodies(BodyStore):
             row["text"] = record.body.decode("utf-8")
         except UnicodeDecodeError:
             row["body_b64"] = base64.b64encode(record.body).decode("ascii")
-        _jsonl.append(self.path, row)
-        self._known().add(ref)
+        known = self._known()
+        known[ref] = _jsonl.append(self.path, row)
         return ref
 
     def get(self, ref: str) -> bytes:
-        found: bytes | None = None
-        for row in _jsonl.read(self.path):
-            if row.get("ref") != ref:
-                continue
-            text, packed = row.get("text"), row.get("body_b64")
-            if isinstance(text, str):
-                found = text.encode("utf-8")
-            elif isinstance(packed, str):
-                found = base64.b64decode(packed)
-        if found is None:
+        """The body for `ref`, read from its own line, not the whole file."""
+        offset = self._known().get(ref)
+        if offset is None:
             raise KeyError(ref)
-        return found
+        with self.path.open("rb") as handle:
+            handle.seek(offset)
+            row = json.loads(handle.readline())
+        text, packed = row.get("text"), row.get("body_b64")
+        if isinstance(text, str):
+            return text.encode("utf-8")
+        if isinstance(packed, str):
+            return base64.b64decode(packed)
+        raise KeyError(ref)
 
 
 _FETCHED_FIELDS = tuple(

@@ -236,3 +236,50 @@ def test_redaction_skips_what_is_not_stored(tmp_path: Path) -> None:
     index = Index(tmp_path / "index.jsonl", None, redact=redact)
     line = index.add("k", make(outcome="missing"))
     assert line["stored_sha256"] is None
+
+
+def test_jsonl_bodies_get_reads_one_line_not_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "bodies.jsonl"
+    bodies = JsonlBodies(path)
+    refs = [
+        bodies.put(make(f"body {n}".encode(), content_type="text/plain"))
+        for n in range(5)
+    ]
+    scans: list[int] = []
+    real = JsonlBodies._scan
+
+    def counting(self: JsonlBodies) -> dict[str, int]:
+        scans.append(1)
+        return real(self)
+
+    monkeypatch.setattr(JsonlBodies, "_scan", counting)
+    assert [bodies.get(ref or "") for ref in refs] == [
+        f"body {n}".encode() for n in range(5)
+    ]
+    assert scans == []  # every put recorded where its own line starts
+    fresh = JsonlBodies(path)
+    assert fresh.get(refs[3] or "") == b"body 3"
+    assert fresh.get(refs[0] or "") == b"body 0"
+    assert scans == [1]
+
+
+def test_jsonl_bodies_find_a_line_written_after_a_torn_one(tmp_path: Path) -> None:
+    path = tmp_path / "bodies.jsonl"
+    bodies = JsonlBodies(path)
+    first = bodies.put(make(b"first", content_type="text/plain"))
+    with path.open("ab") as handle:
+        handle.write(b'{"ref": "torn", "te')  # a write cut off mid-line
+    second = bodies.put(make(b"second", content_type="text/plain"))
+    assert bodies.get(second or "") == b"second"
+    assert bodies.get(first or "") == b"first"
+    assert JsonlBodies(path).get(second or "") == b"second"
+    with pytest.raises(KeyError):
+        bodies.get("torn")
+
+
+def test_the_same_bytes_under_two_content_types_get_two_names() -> None:
+    assert suffix_for(b"hi", "text/plain") == ".txt"
+    assert suffix_for(b"hi", "application/octet-stream") == ".bin"
+    assert suffix_for(b"hi", "TEXT/Plain; charset=utf-8") == ".txt"

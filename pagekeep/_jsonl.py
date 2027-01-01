@@ -5,8 +5,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 
-def append(path: Path, row: dict[str, object]) -> None:
-    """Append one line, first ending a torn last line so the two do not merge."""
+def append(path: Path, row: dict[str, object]) -> int:
+    """Append one line, first ending a torn last line so the two do not merge.
+
+    Returns the offset in the file where the new line starts.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n"
     with path.open("ab") as handle:
@@ -15,8 +18,10 @@ def append(path: Path, row: dict[str, object]) -> None:
                 probe.seek(-1, 2)
                 if probe.read(1) != b"\n":
                     handle.write(b"\n")
+        start = handle.tell()
         handle.write(line.encode("ascii"))
         handle.flush()
+    return start
 
 
 def read(path: Path) -> Iterator[dict[str, object]]:
