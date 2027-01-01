@@ -1,11 +1,11 @@
 ---
 id: 0
 slug: core-fetch-and-store
-status: active
+status: done
 branch: feature/000-core-fetch-and-store
 created: 2026-11-23T18:07:02-08:00
-concluded:
-pr:
+concluded: 2027-01-01T11:29:17-08:00
+pr: https://github.com/gitronald/pagekeep/pull/4
 ---
 
 # Build the fetch, pace, and store core
@@ -255,3 +255,44 @@ pinned hash, renames into place, and cleans up on any failure.
   - Base: `dev` at `dee6a6a`
   - Worktree: `.worktrees/000-core-fetch-and-store`
   - PR: pending
+- **2026-12-11T15:50:51-08:00** — Added pagekeep.client with tests.
+- **2026-12-11T15:51:03-08:00** — Removed the typer dependency, the CLI stub, and its tests.
+- **2026-12-11T15:51:27-08:00** — Added pagekeep.retry (policy, backoff, Retry-After) with tests.
+- **2026-12-11T15:52:03-08:00** — Added pagekeep.events and a private JSONL helper with tests.
+- **2026-12-11T15:52:08-08:00** — Added pagekeep.pace (global and per-host gaps, seeded from the event log) with tests.
+- **2026-12-11T15:56:51-08:00** — Added pagekeep.transport (address guard, urllib transport) and pagekeep.fetch (guards, caps, expect, retries, pacer and event use, robots opt-in) with tests, including a local-server test.
+- **2026-12-11T15:57:44-08:00** — Added pagekeep.store (FileBodies, JsonlBodies, Index, redaction hook) with tests.
+- **2026-12-11T15:58:36-08:00** — Added pagekeep.stop and pagekeep.download with tests.
+- **2026-12-11T15:59:41-08:00** — Added README usage, changelog entries, and package exports.
+- **2026-12-11T15:59:59-08:00** — Final checks at 7c3d51b: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 (199 passed, 98.5 percent coverage).
+- **2026-12-11T16:01:19-08:00** — PR opened: https://github.com/gitronald/pagekeep/pull/4
+- **2026-12-11T16:01:38-08:00** — The core is built and the draft PR is open. A second session re-ran the four checks on the branch (ruff check, ruff format, pyrefly, and pytest: 199 passed, 98.5 percent coverage, on Python 3.14 only) and read the transport. Not done: the first prerelease of step 7, and a run on Python 3.11 to 3.13. Held for the owner before the plan is marked implemented:
+    - 1. `fetch` and `download` are not exported from the package's top level, since each shares its module's name. Keep `from pagekeep.fetch import fetch`, or rename the modules so the top level can export the functions?
+    - 2. `moved` compares exact hostnames, so `www.example.org` against `example.org` counts as moved. Keep that, or compare the registrable domain?
+    - 3. With `robots=True`, a `robots.txt` that fails with a server error or a timeout allows everything. Keep that, or disallow?
+    - 4. The address guard resolves a host and the standard library resolves it again to connect, so a DNS answer that changes between the two is not caught. Close it by connecting to the checked address, or record it as a known limit?
+    - 5. The retry backoff and the Retry-After parsing were written from this plan's description alone. Compare them against the existing implementation the plan names before a consumer swaps one for the other?
+- **2026-12-31T15:45:04-08:00** — The owner answered the five held questions on 2026-12-31, and each answer is built on the branch, after dev was merged in.
+  - 1 (exports): better practice was asked for. Every public name is now imported from the top level (`from pagekeep import fetch, download`). The two modules that shared a function's name are private (`_fetch`, `_download`).
+  - 2 (what counts as moved): better practice was asked for, and the plan's own table already left it to the caller. `fetch` takes `same_site(requested_url, final_url)`. The default, `same_host`, compares hosts and ignores case and a leading `www.`; it reads no public suffix list, so any other subdomain is another site.
+  - 3 (a failing `robots.txt`): kept. A 401 or 403 forbids the host; a missing file, a server error, or a timeout allows everything. Now stated in the docstring and the README, with a test for the timeout.
+  - 4 (the DNS gap): closed. The default transport resolves the host as it connects, checks every address, and connects to one of those addresses, for the first URL and each redirect. TLS still checks the certificate against the host name. `resolve_addresses` now keeps the resolver's order.
+  - 5 (the retry code): compared with the existing implementation and corrected. `retry_after_seconds` now takes fractional seconds, reads a negative number as 0, rejects `inf` and `nan`, and takes `now` as seconds since the epoch. The backoff's exponent is capped, and `backoff_base` and `max_wait` must be finite.
+  - Checks at the tip: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 (219 passed, 98.95 percent coverage, Python 3.14). One live request each to an https and an http page returned `ok` through the new connection path.
+  - Not done: the first prerelease of step 7, which waits on the owner.
+- **2026-12-31T15:45:15-08:00** — Implemented: 19 commits ahead of `dev`.
+- **2027-01-01T11:30:28-08:00** — The review gate ran on the whole branch and its fixes are committed: seven commits from the transport fixes to the last two edge cases, with the README and the changelog brought into line.
+  - Review follow-up: a review at high effort (four read-only passes: correctness, simplification, test coverage, and docs) raised 23 findings. Each was checked by a probe before it was changed. The review is posted on the PR.
+  - Actioned, each with a regression test (20): queries left in the event log; `fetch` raising on a URL that does not parse; a URL with a password passing the guard; a body short of its Content-Length recorded as complete; gzip members after the first dropped, and a short compressed stream not flagged; a redirect's body read without a cap; `max_redirects` off by one; redirect hops shared across retries; a byte order mark hiding `robots.txt` rules; an unknown Content-Encoding passed through as decoded, and a decode error discarding the status; multicast, NAT64, and 6to4 addresses passing the guard; settings not validated; errors that cannot change being retried; the event log re-read per host; `JsonlBodies.get` parsing the whole file; the transport types not exported; README text that did not match the code; an empty package description; and two tests that did not test what they named.
+  - Conscious no-ops (3): `robots.txt` is checked for the URL asked for only, not for redirect targets, now stated as a known limit; the test workflow's `TERM: dumb` comment about a command line that is gone, left for the repo template; and the full record built per retry for the event log, whose cost is bounded by `max_bytes`.
+  - Checks at the tip: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 on Python 3.11 to 3.14 (278 passed, 98.78 percent coverage on 3.14), locally and in CI.
+  - Not done: the first prerelease of step 7. It waits on the owner, since it is the package's first release.
+
+## Retrospective
+
+- The module list and the order in the plan held: every module was built as specified, and the only structural change was making `fetch` and `download` importable from the top level, which turned their two modules private.
+- Code written from a description drifted from the implementation the description was taken from. The Retry-After parsing differed in three ways that only a side-by-side read found. When a plan says a piece comes from existing code, the build should have that code in front of it, or the plan should carry its test cases.
+- The first pass over the branch ran the checks and read one module, and it passed. The review at close found 20 real defects, several in the guard and the event log, which exist to be trusted. For a package whose point is safety, the full review belongs before the plan is marked implemented, not at close.
+- The defects clustered where the standard library does something quietly: it reads a redirect's whole body, returns a short read without an error, decodes one gzip member, and keeps a password in the connection's host. Each needs a test against a real local server, since a fake transport cannot show them.
+- Checking the address once and connecting by name left a gap that only connecting to the checked address closes. A guard should be bound to the action it guards.
+- Still open: `robots.txt` is not checked for redirect targets, and the first release has not been cut.
