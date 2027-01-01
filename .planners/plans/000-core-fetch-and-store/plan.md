@@ -1,10 +1,10 @@
 ---
 id: 0
 slug: core-fetch-and-store
-status: implemented
+status: done
 branch: feature/000-core-fetch-and-store
 created: 2026-11-23T18:07:02-08:00
-concluded:
+concluded: 2027-01-01T11:29:17-08:00
 pr: https://github.com/gitronald/pagekeep/pull/4
 ---
 
@@ -287,3 +287,12 @@ pinned hash, renames into place, and cleans up on any failure.
   - Conscious no-ops (3): `robots.txt` is checked for the URL asked for only, not for redirect targets, now stated as a known limit; the test workflow's `TERM: dumb` comment about a command line that is gone, left for the repo template; and the full record built per retry for the event log, whose cost is bounded by `max_bytes`.
   - Checks at the tip: ruff check, ruff format --check, pyrefly check, and pytest all exit 0 on Python 3.11 to 3.14 (278 passed, 98.78 percent coverage on 3.14), locally and in CI.
   - Not done: the first prerelease of step 7. It waits on the owner, since it is the package's first release.
+
+## Retrospective
+
+- The module list and the order in the plan held: every module was built as specified, and the only structural change was making `fetch` and `download` importable from the top level, which turned their two modules private.
+- Code written from a description drifted from the implementation the description was taken from. The Retry-After parsing differed in three ways that only a side-by-side read found. When a plan says a piece comes from existing code, the build should have that code in front of it, or the plan should carry its test cases.
+- The first pass over the branch ran the checks and read one module, and it passed. The review at close found 20 real defects, several in the guard and the event log, which exist to be trusted. For a package whose point is safety, the full review belongs before the plan is marked implemented, not at close.
+- The defects clustered where the standard library does something quietly: it reads a redirect's whole body, returns a short read without an error, decodes one gzip member, and keeps a password in the connection's host. Each needs a test against a real local server, since a fake transport cannot show them.
+- Checking the address once and connecting by name left a gap that only connecting to the checked address closes. A guard should be bound to the action it guards.
+- Still open: `robots.txt` is not checked for redirect targets, and the first release has not been cut.
