@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - `fetch` takes `headers`, for request headers such as `Accept` and `Accept-Language`. `User-Agent` and `Accept-Encoding` stay pagekeep's to set.
