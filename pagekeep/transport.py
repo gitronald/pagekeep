@@ -354,10 +354,11 @@ def decode_body(raw: bytes, encoding: str | None, cap: int) -> tuple[bytes, bool
 def urllib_transport(request: TransportRequest) -> TransportResponse:
     """The default transport: `urllib`, with the redirect guard and the byte caps.
 
-    A body that ends before its declared Content-Length raises
-    `IncompleteRead`. A 2xx body that cannot be decoded raises (`zlib.error`
-    for a corrupt stream, ValueError for an unknown encoding); on any other
-    status the body is handed back as received, so the status is not lost.
+    A 2xx body that ends before its declared Content-Length raises
+    `IncompleteRead`, and one that cannot be decoded raises (`zlib.error`
+    for a corrupt stream, ValueError for an unknown encoding). On any other
+    status the body is handed back as received, so the status is not lost,
+    and a short one is flagged `truncated`.
     """
     cap = request.max_bytes
     response = open_url(
@@ -374,7 +375,8 @@ def urllib_transport(request: TransportRequest) -> TransportResponse:
         raw = response.read(cap + 1)
         raw_cut = len(raw) > cap
         declared = headers.get("content-length", "").strip()
-        if not raw_cut and declared.isdigit() and len(raw) < int(declared):
+        ended_early = not raw_cut and declared.isdigit() and len(raw) < int(declared)
+        if ended_early and 200 <= status < 300:
             raise IncompleteRead(raw, int(declared) - len(raw))
         try:
             body, short = decode_body(raw[:cap], headers.get("content-encoding"), cap)
@@ -386,6 +388,6 @@ def urllib_transport(request: TransportRequest) -> TransportResponse:
             status=status,
             headers=headers,
             body=body,
-            truncated=raw_cut or short,
+            truncated=raw_cut or short or ended_early,
             final_url=response.url or request.url,
         )
