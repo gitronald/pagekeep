@@ -601,3 +601,163 @@ def test_unresolvable_host_is_left_to_the_transport(
     assert result.outcome == "failed"
     assert result.error == "OSError: no such host"
     assert len(script.requests) == 1
+
+
+# Findings from the review of the core.
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[bad/x", "http://[", "https://example.org:port/x"]
+)
+def test_a_url_that_does_not_parse_is_a_failure_not_a_crash(url: str) -> None:
+    result, script, _ = run(reply(), url=url)
+    assert result.outcome in ("failed", "refused")
+    assert result.attempts == 0
+    assert script.requests == []
+
+
+def test_a_host_that_cannot_be_encoded_is_a_failure_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pagekeep import transport as transport_module
+
+    def boom(host: str, port: int) -> list[str]:
+        raise UnicodeError("label empty or too long")
+
+    monkeypatch.setattr(transport_module, "resolve_addresses", boom)
+    result, script, _ = run(reply(), url="http://a..example.org/")
+    assert (result.outcome, result.attempts) == ("failed", 0)
+    assert "UnicodeError" in (result.error or "")
+    assert script.requests == []
+
+
+def test_a_url_with_a_password_is_refused_and_the_password_is_not_kept(
+    tmp_path: Path,
+) -> None:
+    events = EventLog(tmp_path / "events.jsonl", run_id="r", script="s")
+    result, script, _ = run(
+        reply(), url="https://user:s3cret@example.org/x", events=events
+    )
+    assert result.outcome == "refused"
+    assert script.requests == []
+    assert "s3cret" not in (result.error or "")
+    assert "s3cret" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_each_attempt_has_its_own_redirects() -> None:
+    hop = "https://example.org/b"
+
+    class Hopping(Script):
+        def __call__(self, request: TransportRequest) -> TransportResponse:
+            if len(self.requests) < 2:  # the first two attempts redirect
+                request.redirects.append(hop)
+            return super().__call__(request)
+
+    script = Hopping(reply(503, final_url=hop), reply(503, final_url=hop), reply())
+    result = fetch(
+        URL, client=CLIENT, transport=script, retry=FAST, sleep=lambda s: None
+    )
+    assert result.outcome == "ok"
+    assert result.attempts == 3
+    assert result.redirects == ()  # the answer that counted came with no redirect
+    assert all(len(request.redirects) <= 1 for request in script.requests)
+
+
+def test_redirect_hosts_are_noted_on_every_attempt_and_once_each() -> None:
+    class Hopping(Script):
+        def __call__(self, request: TransportRequest) -> TransportResponse:
+            request.redirects.append("https://files.example.net/x.pdf")
+            return super().__call__(request)
+
+    pacer = FakePacer()
+    script = Hopping(reply(503), reply(final_url="https://files.example.net/x.pdf"))
+    result = fetch(
+        URL,
+        client=CLIENT,
+        transport=script,
+        retry=FAST,
+        pacer=pacer,
+        sleep=lambda s: None,
+    )
+    assert result.outcome == "moved"
+    assert pacer.calls == [
+        ("wait", "example.org"),
+        ("note", "files.example.net"),
+        ("wait", "example.org"),
+    ]
+
+
+def test_a_refused_redirect_still_notes_the_hosts_it_reached() -> None:
+    class Hopping(Script):
+        def __call__(self, request: TransportRequest) -> TransportResponse:
+            request.redirects.append("https://files.example.net/a")
+            return super().__call__(request)
+
+    pacer = FakePacer()
+    result = fetch(
+        URL, client=CLIENT, transport=Hopping(Refused("hop")), retry=FAST, pacer=pacer
+    )
+    assert result.outcome == "refused"
+    assert ("note", "files.example.net") in pacer.calls
+
+
+def test_an_error_that_cannot_change_is_not_retried() -> None:
+    result, script, slept = run(ValueError("unsupported content encoding 'br'"))
+    assert (result.outcome, result.attempts) == ("failed", 1)
+    assert len(script.requests) == 1
+    assert slept == []
+
+
+def test_same_site_is_not_asked_when_the_url_did_not_change() -> None:
+    def never(requested_url: str, final_url: str) -> bool:
+        raise AssertionError("not a redirected answer")
+
+    result, _, _ = run(reply(), same_site=never)
+    assert result.outcome == "ok"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"max_bytes": 0}, {"max_bytes": -1}, {"timeout": 0}, {"timeout": -1.0}]
+    + [{"max_redirects": -1}, {"timeout": float("nan")}],
+)
+def test_settings_that_make_no_sense_raise(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        run(reply(), **kwargs)  # type: ignore[arg-type]
+
+
+def test_robots_with_a_byte_order_mark_is_still_read() -> None:
+    transport, seen = robots_transport(robots_reply("\ufeffUser-agent: *\nDisallow: /"))
+    result = fetch(URL, client=CLIENT, transport=transport, robots=True)
+    assert result.outcome == "disallowed"
+    assert seen == ["https://example.org/robots.txt"]
+
+
+def test_real_transport_short_body_is_a_failure(
+    allow_loopback: None, server: str
+) -> None:
+    result = fetch(f"{server}/short", client=CLIENT, retry=NO_RETRY)
+    assert result.outcome == "failed"
+    assert "IncompleteRead" in (result.error or "")
+    assert result.body == b""
+
+
+def test_real_transport_unknown_encoding_is_failed_once(
+    allow_loopback: None, server: str
+) -> None:
+    result = fetch(f"{server}/brotli", client=CLIENT, retry=FAST, sleep=lambda s: None)
+    assert (result.outcome, result.attempts) == ("failed", 1)
+
+
+def test_real_transport_mislabelled_error_keeps_its_status(
+    allow_loopback: None, server: str
+) -> None:
+    result = fetch(f"{server}/busy-mislabelled", client=CLIENT, retry=NO_RETRY)
+    assert (result.outcome, result.status) == ("blocked", 503)
+
+
+def test_real_transport_redirect_limit(allow_loopback: None, server: str) -> None:
+    result = fetch(f"{server}/chain1", client=CLIENT, retry=NO_RETRY, max_redirects=1)
+    assert (result.outcome, result.status) == ("failed", 302)
+    assert result.redirects == (f"{server}/chain2",)
+    assert result.final_url == result.redirects[-1]

@@ -75,14 +75,15 @@ def clear_robots_cache() -> None:
     _robots_cache.clear()
 
 
-def _mime(content_type: str | None) -> str | None:
+def mime_type(content_type: str | None) -> str | None:
+    """The media type of a Content-Type header, lower-case, without parameters."""
     if not content_type:
         return None
     return content_type.split(";", 1)[0].strip().lower() or None
 
 
 def _is_not_document(url: str, response: TransportResponse, expect: Expect) -> bool:
-    mime = _mime(response.headers.get("content-type"))
+    mime = mime_type(response.headers.get("content-type"))
     if expect == "html":
         return mime not in _HTML_TYPES
     if expect == "document":
@@ -95,7 +96,11 @@ def _is_not_document(url: str, response: TransportResponse, expect: Expect) -> b
 
 
 def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower()
+    """The host of `url`, lower-case, or an empty string when it has none."""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
 
 
 def same_host(requested_url: str, final_url: str) -> bool:
@@ -120,7 +125,7 @@ def _classify(
     if 200 <= status < 300:
         if _is_not_document(url, response, expect):
             return "not-a-document"
-        if not same_site(url, final_url):
+        if final_url != url and not same_site(url, final_url):
             return "moved"
         return "ok"
     if status in (401, 403, 429, 503):
@@ -163,12 +168,13 @@ def _robots_allows(
         )
         parser = RobotFileParser()
         if got.outcome in ("ok", "moved"):
-            parser.parse(got.body.decode("utf-8", errors="replace").splitlines())
+            # utf-8-sig: a byte order mark would hide the first line's rule.
+            text = got.body.decode("utf-8-sig", errors="replace")
+            parser.parse(text.splitlines())
         elif got.status in (401, 403):
             parser.parse(["User-agent: *", "Disallow: /"])
         else:
             parser.parse([])
-        parser.modified()
         _robots_cache[key] = parser
     return parser.can_fetch(client.name, url)
 
@@ -191,21 +197,46 @@ def fetch(
 ) -> Fetched:
     """Fetch `url` once, with retries, and say what happened.
 
-    Never raises for a network or HTTP problem: the outcome says what went
-    wrong. `sleep` waits between retries; pacing sleeps belong to the pacer.
+    Never raises for a network or HTTP problem, or for a URL that cannot be
+    parsed or sent: the outcome says what went wrong. It raises ValueError
+    only for a setting that makes no sense (`max_bytes` below 1, `timeout` not
+    above 0, or a negative `max_redirects`). `sleep` waits between retries;
+    pacing sleeps belong to the pacer.
 
     `same_site(requested_url, final_url)` decides whether a 2xx answer that
-    arrived after redirects is still the site that was asked for; when it
+    ended at another URL is still the site that was asked for; when it
     returns false the outcome is `moved`. The default is `same_host`.
 
     With `robots=True`, a `robots.txt` that answers 401 or 403 forbids every
     URL on its host. One that is missing, or that fails any other way (a
-    server error, a timeout), allows every URL.
+    server error, a timeout), allows every URL. Only the URL asked for is
+    checked, not the URLs a redirect leads to.
+
+    `refused` means the address guard stopped the fetch. That is before any
+    request when the URL itself is refused (`attempts` is 0), and after one
+    when a redirect led to a refused address.
     """
+    if max_bytes < 1:
+        raise ValueError("max_bytes must be 1 or more")
+    if not timeout > 0:
+        raise ValueError("timeout must be above 0")
+    if max_redirects < 0:
+        raise ValueError("max_redirects must be 0 or more")
     started = time.monotonic()
     fetched_at = _now()
     host = _host(url)
     redirects: list[str] = []
+    noted: set[str] = set()
+
+    def note_hops() -> None:
+        """Tell the pacer about each other host this attempt's redirects reached."""
+        if pacer is None:
+            return
+        for hop in redirects:
+            hop_host = _host(hop)
+            if hop_host and hop_host != host and hop_host not in noted:
+                noted.add(hop_host)
+                pacer.note(hop_host)
 
     def record(
         outcome: Outcome,
@@ -259,6 +290,12 @@ def fetch(
         return done
     except OSError:
         pass  # an address that does not resolve fails at the transport, and may retry
+    except (
+        ValueError
+    ) as caught:  # a URL that cannot be parsed, or a host that cannot be encoded
+        done = record("failed", attempts=0, error=f"{type(caught).__name__}: {caught}")
+        log_request(done, attempt=0, slept=0.0, outcome="failed")
+        return done
 
     if robots and not _robots_allows(
         url,
@@ -284,6 +321,7 @@ def fetch(
     while True:
         slept = pacer.wait(host) if pacer is not None else 0.0
         attempt += 1
+        redirects = []  # this attempt's hops only, not an earlier attempt's
         request = TransportRequest(
             url=url,
             headers=headers,
@@ -295,16 +333,25 @@ def fetch(
         )
         response: TransportResponse | None = None
         error: str | None = None
+        permanent = False
         try:
             response = transport(request)
         except Refused as refusal:
+            note_hops()
             done = record("refused", attempts=attempt, error=f"Refused: {refusal}")
             log_request(done, attempt=attempt, slept=slept, outcome="refused")
             return done
-        except (OSError, HTTPException, zlib.error, ValueError) as caught:
+        except ValueError as caught:
+            # The request or the answer cannot be handled at all (a URL that
+            # cannot be sent, an encoding that cannot be undone): asking
+            # again would fail the same way.
             error = f"{type(caught).__name__}: {caught}"
+            permanent = True
+        except (OSError, HTTPException, zlib.error) as caught:
+            error = f"{type(caught).__name__}: {caught}"
+        note_hops()
 
-        can_retry = attempt <= retry.max_retries
+        can_retry = attempt <= retry.max_retries and not permanent
         wait: float | None = None
         too_long = False
         if response is None:
@@ -345,9 +392,4 @@ def fetch(
             outcome = _classify(url, response, expect, final, same_site)
         done = record(outcome, attempts=attempt, response=response, error=error)
         log_request(done, attempt=attempt, slept=slept, outcome=outcome)
-        if pacer is not None:
-            for hop in redirects:
-                hop_host = _host(hop)
-                if hop_host and hop_host != host:
-                    pacer.note(hop_host)
         return done
