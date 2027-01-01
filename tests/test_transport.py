@@ -91,10 +91,6 @@ def test_check_url_lets_a_resolution_error_through(
         check_url("http://example.org/")
 
 
-def test_resolve_addresses_reads_an_ip_literal() -> None:
-    assert transport.resolve_addresses("127.0.0.1", 80) == ["127.0.0.1"]
-
-
 def test_decode_plain_and_cap() -> None:
     assert decode_body(b"abc", None, 10) == (b"abc", False)
     assert decode_body(b"abcdef", "identity", 3) == (b"abc", True)
@@ -166,7 +162,7 @@ def test_transport_caps_decoded_output(allow_loopback: None, server: str) -> Non
     assert response.truncated
 
 
-def test_redirect_to_a_private_address_is_refused(server: str) -> None:
+def test_redirect_to_another_scheme_is_refused(server: str) -> None:
     # No allow_loopback: the first hop is loopback too, so use an allowing guard
     # for the first URL only, and the real check for the hop.
     def guard(url: str) -> None:
@@ -319,3 +315,161 @@ def test_https_requires_a_certificate_that_matches() -> None:
     connection = transport._CheckedHTTPSConnection("example.org", timeout=5.0)
     assert connection._tls.check_hostname
     assert connection._tls.verify_mode == ssl.CERT_REQUIRED
+
+
+# Findings from the review of the core.
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["224.0.0.1", "239.255.255.250", "ff02::1", "64:ff9b::a00:1", "2002:a00:1::1"]
+    + ["64:ff9b::a9fe:a9fe"],
+)
+def test_multicast_and_wrapped_private_addresses_are_not_allowed(address: str) -> None:
+    assert not address_allowed(address)
+
+
+def test_a_wrapped_public_address_is_allowed() -> None:
+    assert address_allowed("64:ff9b::5db8:d822")  # 93.184.216.34 behind NAT64
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://user:s3cret@example.org/", "https://user@example.org:8443/x"],
+)
+def test_check_url_refuses_credentials_without_repeating_them(url: str) -> None:
+    with pytest.raises(Refused) as refusal:
+        check_url(url)
+    assert "s3cret" not in str(refusal.value)
+    assert "user@" not in str(refusal.value)
+
+
+def test_check_url_raises_value_error_for_a_url_that_does_not_parse() -> None:
+    with pytest.raises(ValueError):
+        check_url("http://[bad/x")
+
+
+def test_the_real_resolve_addresses_reads_an_ip_literal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.undo()  # drop the fixture's fake: an IP literal needs no DNS
+    assert transport.resolve_addresses("127.0.0.1", 80) == ["127.0.0.1"]
+
+
+def test_decode_reads_every_gzip_member() -> None:
+    packed = gzip.compress(b"first,") + gzip.compress(b"second")
+    assert decode_body(packed, "gzip", 100) == (b"first,second", False)
+
+
+def test_decode_flags_a_stream_that_stops_early() -> None:
+    packed = gzip.compress(bytes(range(256)) * 50)
+    body, short = decode_body(packed[:100], "gzip", 100_000)
+    assert short
+    assert len(body) < 12_800
+    assert decode_body(zlib.compress(b"a" * 5000)[:20], "deflate", 100_000)[1]
+
+
+def test_decode_refuses_an_encoding_it_cannot_undo() -> None:
+    with pytest.raises(ValueError):
+        decode_body(b"zzz", "br", 100)
+    with pytest.raises(ValueError):
+        decode_body(gzip.compress(b"a"), "gzip, gzip", 100)
+
+
+def test_decode_raises_on_a_corrupt_stream() -> None:
+    with pytest.raises(zlib.error):
+        decode_body(b"this is not gzip", "gzip", 100)
+
+
+def test_redirect_to_a_private_address_is_refused_before_any_request(
+    allow_loopback: None, monkeypatch: pytest.MonkeyPatch, server: str
+) -> None:
+    # Loopback is let through for the local server; 10.0.0.5 is judged for real.
+    monkeypatch.setattr(
+        transport, "address_allowed", lambda address: address == "127.0.0.1"
+    )
+    req = request(f"{server}/redir-private")
+    with pytest.raises(Refused):
+        urllib_transport(req)
+    assert req.redirects == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "status", "hops", "final"),
+    [
+        (0, 302, [], "/chain1"),
+        (1, 302, ["/chain2"], "/chain2"),
+        (2, 302, ["/chain2", "/chain3"], "/chain3"),
+        (3, 200, ["/chain2", "/chain3", "/ok"], "/ok"),
+    ],
+)
+def test_max_redirects_is_the_number_followed(
+    allow_loopback: None,
+    server: str,
+    limit: int,
+    status: int,
+    hops: list[str],
+    final: str,
+) -> None:
+    req = request(f"{server}/chain1", max_redirects=limit)
+    response = urllib_transport(req)
+    assert response.status == status
+    assert req.redirects == [server + hop for hop in hops]
+    assert response.final_url == server + final
+
+
+def test_a_redirect_body_is_not_read(
+    allow_loopback: None, monkeypatch: pytest.MonkeyPatch, server: str
+) -> None:
+    read: list[int] = []
+    real = transport.HTTPResponse.read
+
+    def counting(self: transport.HTTPResponse, amt: int | None = None) -> bytes:
+        data = real(self, amt)
+        read.append(len(data))
+        return data
+
+    monkeypatch.setattr(transport.HTTPResponse, "read", counting)
+    response = urllib_transport(request(f"{server}/redir-fat"))
+    assert response.body == b"hello"
+    assert sum(read) < 1000  # the 100,000 byte redirect body was left unread
+
+
+def test_a_body_short_of_its_content_length_raises(
+    allow_loopback: None, server: str
+) -> None:
+    with pytest.raises(transport.IncompleteRead):
+        urllib_transport(request(f"{server}/short"))
+
+
+def test_a_capped_read_is_not_mistaken_for_a_short_body(
+    allow_loopback: None, server: str
+) -> None:
+    response = urllib_transport(request(f"{server}/big", max_bytes=10))
+    assert (len(response.body), response.truncated) == (10, True)
+
+
+def test_an_unknown_encoding_on_a_2xx_raises(allow_loopback: None, server: str) -> None:
+    with pytest.raises(ValueError):
+        urllib_transport(request(f"{server}/brotli"))
+
+
+def test_an_error_status_survives_a_body_that_does_not_decode(
+    allow_loopback: None, server: str
+) -> None:
+    response = urllib_transport(request(f"{server}/busy-mislabelled"))
+    assert (response.status, response.body) == (503, b"busy")
+    assert response.headers["retry-after"] == "7"
+
+
+def test_a_path_outside_ascii_is_percent_encoded(
+    allow_loopback: None, server: str
+) -> None:
+    assert urllib_transport(request(f"{server}/caf\u00e9")).body == b"coffee"
+    assert urllib_transport(request(f"{server}/caf%C3%A9")).body == b"coffee"
+
+
+def test_one_tls_context_is_shared() -> None:
+    first = transport._CheckedHTTPSConnection("example.org", timeout=5.0)
+    second = transport._CheckedHTTPSConnection("example.net", timeout=5.0)
+    assert first._tls is second._tls

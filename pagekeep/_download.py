@@ -2,10 +2,9 @@
 
 import hashlib
 from pathlib import Path
-from urllib.error import HTTPError
 
 from pagekeep.client import Client
-from pagekeep.transport import check_url, open_url
+from pagekeep.transport import check_url, open_url, status_of
 
 _CHUNK = 64 * 1024
 
@@ -33,7 +32,8 @@ def download(
     renamed into place after the check. On any failure the `.part` file is
     removed and `dest` is left as it was. The URL passes the same address
     guard as `fetch`, on every redirect (`Refused` is raised when it fails).
-    A non-2xx status raises `DownloadError`.
+    A non-2xx status raises `DownloadError`. A connection problem or a timeout
+    raises OSError, and a broken response `http.client.HTTPException`.
     """
     expected = sha256.strip().lower()
     if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
@@ -52,9 +52,7 @@ def download(
             redirects=[],
         )
         with response, partial.open("wb") as out:
-            status = (
-                response.code if isinstance(response, HTTPError) else response.status
-            )
+            status = status_of(response)
             if not 200 <= status < 300:
                 raise DownloadError(f"{url} answered {status}")
             while chunk := response.read(_CHUNK):

@@ -1,15 +1,22 @@
 """The network layer: the address guard, and the standard-library transport."""
 
+import functools
 import ipaddress
 import socket
 import ssl
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from http.client import HTTPConnection, HTTPMessage, HTTPResponse, HTTPSConnection
+from http.client import (
+    HTTPConnection,
+    HTTPMessage,
+    HTTPResponse,
+    HTTPSConnection,
+    IncompleteRead,
+)
 from typing import IO, Any, cast
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import (
     HTTPHandler,
     HTTPRedirectHandler,
@@ -33,12 +40,33 @@ def resolve_addresses(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address stands for, when it stands for one."""
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
 def address_allowed(address: str) -> bool:
-    """True for a globally routable address; false for private, loopback, and so on."""
+    """True for a globally routable address; false for private, loopback, and so on.
+
+    Multicast addresses are refused. An IPv6 address that stands for an IPv4
+    one (IPv4-mapped, 6to4, or the NAT64 prefix `64:ff9b::/96`) is judged by
+    that IPv4 address.
+    """
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global
+    if isinstance(ip, ipaddress.IPv6Address):
+        inner = _embedded_ipv4(ip)
+        if inner is not None:
+            ip = inner
+    return ip.is_global and not ip.is_multicast
 
 
 def checked_addresses(host: str, port: int) -> list[str]:
@@ -81,7 +109,10 @@ def check_url(url: str) -> None:
     """Raise `Refused` unless `url` is http or https, to a global address.
 
     Needs a host and a valid port, and every address the host resolves to must
-    be global. A host that does not resolve raises OSError, not `Refused`.
+    be global. A URL that carries a user name or a password is refused, so a
+    credential never reaches a resolver, a log, or an error message. A host
+    that does not resolve raises OSError, not `Refused`, and a URL that cannot
+    be parsed raises ValueError.
 
     This is the early check, made before any request. The default transport
     checks again as it connects (`connect_checked`), and that check is the
@@ -93,6 +124,8 @@ def check_url(url: str) -> None:
     host = parts.hostname
     if not host:
         raise Refused("no host")
+    if parts.username is not None or parts.password is not None:
+        raise Refused("a URL with a user name or password is not fetched")
     try:
         port = parts.port
     except ValueError:
@@ -134,15 +167,18 @@ Transport = Callable[[TransportRequest], TransportResponse]
 
 
 class _GuardedRedirects(HTTPRedirectHandler):
-    """Runs the guard on every hop and records it."""
+    """Runs the guard on every hop, records it, and stops at `limit` hops.
+
+    `hops` must start empty: its length is the count of redirects followed.
+    """
 
     def __init__(
         self, guard: Callable[[str], None], hops: list[str], limit: int
     ) -> None:
         super().__init__()
-        setattr(self, "max_redirections", limit)  # a ClassVar in the stubs
         self._guard = guard
         self._hops = hops
+        self._limit = limit
 
     def redirect_request(  # pyrefly: ignore[missing-override-decorator]
         self,
@@ -153,9 +189,18 @@ class _GuardedRedirects(HTTPRedirectHandler):
         headers: HTTPMessage,
         newurl: str,
     ) -> Request | None:
+        if len(self._hops) >= self._limit:
+            # Not followed: the redirect itself is the answer.
+            raise HTTPError(req.full_url, code, "too many redirects", headers, fp)
         self._guard(newurl)
-        self._hops.append(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        following = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if following is not None:
+            self._hops.append(newurl)
+            # The standard library reads a redirect's whole body before it
+            # follows. Closing the response first leaves it nothing to read,
+            # so a redirect cannot get past the byte cap.
+            fp.close()
+        return following
 
 
 class _CheckedHTTPConnection(HTTPConnection):
@@ -165,11 +210,17 @@ class _CheckedHTTPConnection(HTTPConnection):
         self.sock = connect_checked(self.host, self.port, self.timeout)
 
 
+@functools.cache
+def _default_tls() -> ssl.SSLContext:
+    """One context for the process: the trust store is loaded once."""
+    return ssl.create_default_context()
+
+
 class _CheckedHTTPSConnection(HTTPSConnection):
     """The same, with the certificate still checked against the host name."""
 
     def __init__(self, host: str, **kwargs: Any) -> None:
-        self._tls = ssl.create_default_context()
+        self._tls = _default_tls()
         super().__init__(host, context=self._tls, **kwargs)
 
     def connect(self) -> None:  # pyrefly: ignore[missing-override-decorator]
@@ -195,6 +246,29 @@ class _CheckedHTTPSHandler(HTTPSHandler):
         return self.do_open(_CheckedHTTPSConnection, req)
 
 
+_KEPT = (
+    "!#$%&'()*+,/:;=?@[]~"  # reserved characters, and `%` so nothing is quoted twice
+)
+
+
+def _ascii_url(url: str) -> str:
+    """`url` with the characters a request line cannot carry percent-encoded.
+
+    Only the path and the query are touched, and the fragment is dropped,
+    since it is never sent.
+    """
+    parts = urlsplit(url)
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            quote(parts.path, safe=_KEPT),
+            quote(parts.query, safe=_KEPT),
+            "",
+        )
+    )
+
+
 def open_url(
     url: str,
     *,
@@ -207,48 +281,75 @@ def open_url(
     """Open `url`, following redirects through the guard, never via a proxy.
 
     Every connection, for the first URL and for each redirect, goes to an
-    address checked as it connects. An HTTP error status is returned like any
-    response, not raised.
+    address checked as it connects. At most `max_redirects` redirects are
+    followed; the next one is returned as the answer, and `redirects` lists
+    only the ones followed. `redirects` must be empty on entry. An HTTP error
+    status is returned like any response, not raised.
     """
     opener = build_opener(
         ProxyHandler({}),
         _CheckedHTTPHandler(),
-        _CheckedHTTPSHandler(),
+        _CheckedHTTPSHandler(context=_default_tls()),
         _GuardedRedirects(guard, redirects, max_redirects),
     )
     try:
         return cast(
-            HTTPResponse, opener.open(Request(url, headers=headers), timeout=timeout)
+            HTTPResponse,
+            opener.open(Request(_ascii_url(url), headers=headers), timeout=timeout),
         )
     except HTTPError as error:
         return error
 
 
+def status_of(response: HTTPResponse | HTTPError) -> int:
+    """The status code of either kind of answer `open_url` returns."""
+    return response.code if isinstance(response, HTTPError) else response.status
+
+
 def decode_body(raw: bytes, encoding: str | None, cap: int) -> tuple[bytes, bool]:
     """Undo gzip or deflate, stopping at `cap` bytes of output.
 
-    Returns the bytes and whether the output was cut. `raw` is the body as
-    read, already limited to `cap` plus one byte by the caller.
+    Returns the bytes and whether they are short of the whole body: the
+    output was cut at `cap`, or the compressed stream ended before its end
+    marker. Every member of a gzip stream is decoded. An encoding that is not
+    gzip, deflate, or identity raises ValueError, and a corrupt stream raises
+    `zlib.error`.
     """
     name = (encoding or "").strip().lower()
-    if name in ("gzip", "x-gzip"):
-        decoder = zlib.decompressobj(31)
-    elif name == "deflate":
-        decoder = zlib.decompressobj(15)
-        try:
-            out = decoder.decompress(raw, cap + 1)
-        except zlib.error:
-            decoder = zlib.decompressobj(-15)
-        else:
-            return out[:cap], len(out) > cap
-    else:
+    if name in ("", "identity"):
         return raw[:cap], len(raw) > cap
-    out = decoder.decompress(raw, cap + 1)
-    return out[:cap], len(out) > cap
+    if name in ("gzip", "x-gzip"):
+        wbits = 31
+    elif name == "deflate":
+        wbits = 15
+        try:
+            zlib.decompressobj(wbits).decompress(raw, 1)
+        except zlib.error:
+            wbits = -15  # a raw stream, with no zlib header
+    else:
+        raise ValueError(f"unsupported content encoding {name!r}")
+    out = bytearray()
+    data = raw
+    while True:
+        decoder = zlib.decompressobj(wbits)
+        out += decoder.decompress(data, cap + 1 - len(out))
+        if len(out) > cap:
+            return bytes(out[:cap]), True
+        if not decoder.eof:
+            return bytes(out), True  # the stream stops before its end marker
+        data = decoder.unused_data
+        if not data or wbits != 31:
+            return bytes(out), False
 
 
 def urllib_transport(request: TransportRequest) -> TransportResponse:
-    """The default transport: `urllib`, with the redirect guard and the byte caps."""
+    """The default transport: `urllib`, with the redirect guard and the byte caps.
+
+    A body that ends before its declared Content-Length raises
+    `IncompleteRead`. A 2xx body that cannot be decoded raises (`zlib.error`
+    for a corrupt stream, ValueError for an unknown encoding); on any other
+    status the body is handed back as received, so the status is not lost.
+    """
     cap = request.max_bytes
     response = open_url(
         request.url,
@@ -259,15 +360,23 @@ def urllib_transport(request: TransportRequest) -> TransportResponse:
         redirects=request.redirects,
     )
     with response:
-        status = response.code if isinstance(response, HTTPError) else response.status
+        status = status_of(response)
         headers = {name.lower(): value for name, value in response.headers.items()}
         raw = response.read(cap + 1)
         raw_cut = len(raw) > cap
-        body, decoded_cut = decode_body(raw[:cap], headers.get("content-encoding"), cap)
+        declared = headers.get("content-length", "").strip()
+        if not raw_cut and declared.isdigit() and len(raw) < int(declared):
+            raise IncompleteRead(raw, int(declared) - len(raw))
+        try:
+            body, short = decode_body(raw[:cap], headers.get("content-encoding"), cap)
+        except (zlib.error, ValueError):
+            if 200 <= status < 300:
+                raise
+            body, short = raw[:cap], False
         return TransportResponse(
             status=status,
             headers=headers,
             body=body,
-            truncated=raw_cut or decoded_cut,
+            truncated=raw_cut or short,
             final_url=response.url or request.url,
         )

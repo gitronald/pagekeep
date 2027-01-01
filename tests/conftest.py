@@ -90,6 +90,27 @@ class _Handler(BaseHTTPRequestHandler):
             )
         elif path == "/missing":
             self._send(404, b"gone")
+        elif path == "/chain1":
+            self._send(302, headers={"Location": "/chain2"})
+        elif path == "/chain2":
+            self._send(302, headers={"Location": "/chain3"})
+        elif path == "/chain3":
+            self._send(302, headers={"Location": "/ok"})
+        elif path == "/redir-private":
+            self._send(302, headers={"Location": "http://10.0.0.5/admin"})
+        elif path == "/redir-fat":
+            self._send(302, b"x" * 100_000, {"Location": "/ok"})
+        elif path == "/short":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"%PDF-1.7 ")
+        elif path == "/brotli":
+            self._send(200, b"not really", {"Content-Encoding": "br"})
+        elif path == "/busy-mislabelled":
+            self._send(503, b"busy", {"Content-Encoding": "gzip", "Retry-After": "7"})
+        elif path == "/caf%C3%A9":
+            self._send(200, b"coffee")
         elif path == "/file.bin":
             self._send(200, b"pinned contents")
         else:
