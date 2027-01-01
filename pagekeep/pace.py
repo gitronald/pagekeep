@@ -20,7 +20,8 @@ class Pacer:
     """Sleeps so requests keep a gap overall and per host.
 
     With `events`, the last request in the log seeds the gaps, so a new run
-    keeps the pace of the last one. One process, one thread.
+    keeps the pace of the last one. The log is read once, when the pacer is
+    made. One process, one thread.
     """
 
     def __init__(
@@ -44,20 +45,20 @@ class Pacer:
         self._sleep = sleep
         self._rand = rand
         self._last_host: dict[str, float] = {}
-        self._last_global: float | None = self._seed(None)
+        logged, self._logged_hosts = (
+            events.last_requests() if events is not None else (None, {})
+        )
+        self._last_global: float | None = self._on_clock(logged)
 
-    def _seed(self, host: str | None) -> float | None:
+    def _on_clock(self, when: float | None) -> float | None:
         """A log timestamp, as a reading of this pacer's own clock."""
-        if self._events is None:
-            return None
-        when = self._events.last_request_at(host)
         if when is None:
             return None
         return self._clock() - max(0.0, self._wall() - when)
 
     def _last_for(self, host: str) -> float | None:
         if host not in self._last_host:
-            seeded = self._seed(host)
+            seeded = self._on_clock(self._logged_hosts.pop(host, None))
             if seeded is not None:
                 self._last_host[host] = seeded
         return self._last_host.get(host)

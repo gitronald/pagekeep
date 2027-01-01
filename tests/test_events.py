@@ -109,3 +109,43 @@ def test_creates_parent_directory(tmp_path: Path) -> None:
     log = EventLog(tmp_path / "deep" / "e.jsonl", run_id="r", script="s")
     log("run_end")
     assert log.path.exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "HTTPS://example.org/p?token=SECRET",
+        "Http://Example.org/p?token=SECRET",
+        "http://[2001:db8::1]/p?token=SECRET",
+        "https://example.org/p?a[]=1&token=SECRET",
+        "https://example.org/p?q=(a)&token=SECRET",
+    ],
+)
+def test_no_query_survives_in_the_log(tmp_path: Path, url: str) -> None:
+    log = make_log(tmp_path, [1_800_000_000.0])
+    log("request", url=url, error=f"failed for {url} twice")
+    text = log.path.read_text()
+    assert "SECRET" not in text
+    assert "token" not in text
+
+
+def test_last_requests_is_one_pass_over_the_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [1_800_000_000.0]
+    log = make_log(tmp_path, clock)
+    log("request", host="Example.org")
+    clock[0] += 30
+    log("request", host="example.com")
+    reads: list[Path] = []
+    real = _jsonl.read
+
+    def counting(path: Path):  # noqa: ANN202
+        reads.append(path)
+        return real(path)
+
+    monkeypatch.setattr(_jsonl, "read", counting)
+    latest, by_host = log.last_requests()
+    assert latest == pytest.approx(1_800_000_030.0, abs=1)
+    assert set(by_host) == {"example.org", "example.com"}
+    assert len(reads) == 1

@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from pagekeep.events import EventLog
 from pagekeep.pace import Pacer, PacerLike
 
@@ -93,3 +95,26 @@ def test_empty_log_seeds_nothing(tmp_path: Path) -> None:
 def test_pacer_satisfies_the_protocol() -> None:
     pacer: PacerLike = Pacer()
     assert pacer.wait("example.org") == 0.0
+
+
+def test_the_log_is_read_once_however_many_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Fake()
+    log = EventLog(tmp_path / "e.jsonl", run_id="r", script="s", wall=fake.wall)
+    for host in ("a.example.org", "b.example.org", "c.example.org"):
+        log("request", host=host)
+    reads: list[int] = []
+    real = EventLog.last_requests
+
+    def counting(self: EventLog) -> tuple[float | None, dict[str, float]]:
+        reads.append(1)
+        return real(self)
+
+    monkeypatch.setattr(EventLog, "last_requests", counting)
+    fake.now += 4
+    pacer = make(fake, host_gap=10.0, global_gap=0.0, jitter=0.0, events=log)
+    assert pacer.wait("a.example.org") == 6.0
+    assert pacer.wait("B.example.org") == 0.0  # 6 s slept, so 10 s since the log
+    assert pacer.wait("new.example.org") == 0.0
+    assert reads == [1]

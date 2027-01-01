@@ -9,7 +9,10 @@ from urllib.parse import urlsplit
 
 from pagekeep import _jsonl
 
-_URL = re.compile(r"https?://[^\s\"'<>)\]]+")
+# Brackets and parentheses are part of the match: an IPv6 host has brackets,
+# and a query can hold either, so stopping at one would leave the rest of the
+# query in the log.
+_URL = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 
 
 def redact_url(url: str) -> str:
@@ -69,17 +72,16 @@ class EventLog:
             row[name] = _redact(value)
         _jsonl.append(self.path, row)
 
-    def last_request_at(self, host: str | None = None) -> float | None:
-        """Epoch seconds of the latest `request` event, for a host or any host.
+    def last_requests(self) -> tuple[float | None, dict[str, float]]:
+        """The latest `request` event overall, and per host, in epoch seconds.
 
-        Torn or unreadable lines are skipped.
+        One pass over the log. Hosts are lower-case. Torn or unreadable lines
+        are skipped.
         """
         latest: float | None = None
-        wanted = host.lower() if host else None
+        by_host: dict[str, float] = {}
         for row in _jsonl.read(self.path):
             if row.get("event") != "request":
-                continue
-            if wanted is not None and str(row.get("host", "")).lower() != wanted:
                 continue
             try:
                 when = datetime.fromisoformat(str(row["ts"])).timestamp()
@@ -87,4 +89,12 @@ class EventLog:
                 continue
             if latest is None or when > latest:
                 latest = when
-        return latest
+            host = str(row.get("host", "")).lower()
+            if when > by_host.get(host, float("-inf")):
+                by_host[host] = when
+        return latest, by_host
+
+    def last_request_at(self, host: str | None = None) -> float | None:
+        """Epoch seconds of the latest `request` event, for a host or any host."""
+        latest, by_host = self.last_requests()
+        return by_host.get(host.lower()) if host else latest
