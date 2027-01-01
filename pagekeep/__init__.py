@@ -19,7 +19,7 @@ from pagekeep.pace import Pacer, PacerLike
 from pagekeep.retry import NO_RETRY, RetryPolicy, retry_after_seconds
 from pagekeep.stop import StopAfter
 from pagekeep.store import BodyStore, FileBodies, Index, JsonlBodies
-from pagekeep.transport import Refused
+from pagekeep.transport import Refused, Transport, TransportRequest, TransportResponse
 
 __all__ = [
     "NO_RETRY",
@@ -40,6 +40,9 @@ __all__ = [
     "RetryPolicy",
     "SameSite",
     "StopAfter",
+    "Transport",
+    "TransportRequest",
+    "TransportResponse",
     "clear_robots_cache",
     "download",
     "fetch",
