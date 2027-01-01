@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-01
+
 ### Added
 
 - `fetch` makes one guarded request and returns a `Fetched` record with an `Outcome`: http and https only, global addresses only (checked again on every redirect, and each connection goes to an address checked as it connects), byte caps on the raw read and on gzip or deflate output, `expect` for documents and HTML, and an opt-in `robots.txt` check.
