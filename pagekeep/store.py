@@ -150,7 +150,9 @@ class JsonlBodies(BodyStore):
 
 
 _FETCHED_FIELDS = tuple(
-    field.name for field in dataclasses.fields(Fetched) if field.name != "body"
+    field.name
+    for field in dataclasses.fields(Fetched)
+    if field.name not in ("body", "headers")
 )
 _RESERVED = frozenset(_FETCHED_FIELDS) | {"key", "body_ref", "stored_sha256"}
 

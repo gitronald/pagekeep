@@ -64,6 +64,10 @@ problem: the `outcome` says what happened.
   before its end. A redirect's own body is never read. At most
   `max_redirects` redirects are followed.
 - The User-Agent is always built from a `Client`. There is no browser preset.
+- `headers` adds request headers such as `Accept` or `Accept-Language`.
+  `User-Agent` and `Accept-Encoding` are not the caller's to set.
+- A cookie that a redirect sets is sent on the hops after it, then dropped.
+  No cookie is carried to a retry or to another fetch.
 - `robots.txt` is opt-in (`robots=True`), read once per host per process. A
   `robots.txt` that answers 401 or 403 forbids its whole host. One that is
   missing, or that fails with a server error or a timeout, allows everything.
@@ -74,7 +78,12 @@ problem: the `outcome` says what happened.
 - The event log keeps only scheme, host, and path of each URL, never the query.
 
 `fetch` raises only for a setting that makes no sense: `max_bytes` below 1,
-a `timeout` not above 0, or a negative `max_redirects`.
+a `timeout` not above 0, a negative `max_redirects`, or a header the caller
+may not set.
+
+`check_url(url)` is the address check on its own, for a caller that hands a
+URL to something else (a headless browser, say): it raises `Refused` unless
+the URL is http or https to a global address.
 
 ## Moved
 

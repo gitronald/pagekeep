@@ -14,10 +14,12 @@ from http.client import (
     HTTPSConnection,
     IncompleteRead,
 )
+from http.cookiejar import CookieJar
 from typing import IO, Any, cast
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import (
+    HTTPCookieProcessor,
     HTTPHandler,
     HTTPRedirectHandler,
     HTTPSHandler,
@@ -287,9 +289,14 @@ def open_url(
     followed; the next one is returned as the answer, and `redirects` lists
     only the ones followed. `redirects` must be empty on entry. An HTTP error
     status is returned like any response, not raised.
+
+    A cookie that a redirect sets is sent on the hops after it, as a browser
+    would, and is forgotten when the call ends: no cookie is carried from one
+    call to the next.
     """
     opener = build_opener(
         ProxyHandler({}),
+        HTTPCookieProcessor(CookieJar()),
         _CheckedHTTPHandler(),
         _CheckedHTTPSHandler(context=_default_tls()),
         _GuardedRedirects(guard, redirects, max_redirects),
